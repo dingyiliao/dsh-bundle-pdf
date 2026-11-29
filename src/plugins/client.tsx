@@ -22,7 +22,7 @@ import { createEngineCatalogStore } from '../surfaces/client/adapters/remote/eng
 import { createModelOptionsStore } from '../surfaces/client/adapters/remote/model-options.js'
 import { createTranslationDirectoryMirror } from '../surfaces/client/adapters/remote/translation-directory.js'
 import { createRetrievalIndexApi } from '../surfaces/client/adapters/remote/retrieval-index.js'
-import { createEmbeddingTestApi } from '../surfaces/client/adapters/remote/embedding-test.js'
+import { createEmbeddingTestApi } from '../surfaces/client/adapters/remote/embedding-check.js'
 import { rpcResponseSchema } from '../contracts/rpc/index.js'
 import { engineBinding, engineCatalogSchema, engineConfigurationsSchema, engineExecutionSchema } from '../engines/spi/index.js'
 import { persistTranslationLanguage } from '../surfaces/client/adapters/dsh/persist-translation-language.js'

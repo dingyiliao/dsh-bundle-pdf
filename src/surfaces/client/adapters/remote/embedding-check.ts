@@ -1,4 +1,4 @@
-import { EMBEDDING_TEST_METHOD, embeddingTestResultSchema } from '../../../../contracts/embedding-test.js'
+import { EMBEDDING_TEST_METHOD, embeddingTestResultSchema } from '../../../../contracts/embedding-check.js'
 import { rpcResponseSchema } from '../../../../contracts/rpc/index.js'
 import type { PdfConnection } from './pdf-api.js'
 

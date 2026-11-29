@@ -48,6 +48,12 @@ for (const legacy of ['adapters', 'client', 'core', 'embedding', 'engine', 'entr
 }
 try { await stat(join(sourceRoot, 'surfaces', 'client', 'viewer', 'index.ts')) } catch { failures.push('src/surfaces/client/viewer/index.ts is missing') }
 const layerFiles = await walk(join(sourceRoot, 'layers'))
+for (const file of await walk(sourceRoot)) {
+  const relativePath = file.slice(root.length + 1).replaceAll(sep, '/')
+  if (/(?:^|\/)(?:test|.*[-_.]test|.*\.spec)\.[cm]?[jt]sx?$/.test(relativePath)) {
+    failures.push(`Production source filename matches Node test-runner coverage exclusion: ${relativePath}`)
+  }
+}
 for (const file of layerFiles) {
   const text = await readFile(file, 'utf8')
   if (/(?:from|import)\s*\(?\s*['"]react(?:-dom)?(?:['"/])/.test(text)) {

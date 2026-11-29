@@ -46,7 +46,7 @@ import { createPageOcrArtifacts } from '../../layers/derived/content/cache/page-
 import { recordIndexPerformance } from '../../shared/indexing-performance-runtime.js'
 import { EngineCatalog, engineBinding, engineCatalogRequestSchema } from '../../engines/spi/index.js'
 import { RETRIEVAL_REBUILD_METHOD, retrievalRebuildRequestSchema } from '../../contracts/retrieval-index.js'
-import { EMBEDDING_TEST_METHOD } from '../../contracts/embedding-test.js'
+import { EMBEDDING_TEST_METHOD } from '../../contracts/embedding-check.js'
 import { defaultSettings } from '../../shared/contracts.js'
 import type { PdfDocumentInfo } from '../../shared/pdf-types.js'
 
