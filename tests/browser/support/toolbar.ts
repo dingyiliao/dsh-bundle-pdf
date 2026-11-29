@@ -99,7 +99,7 @@ export async function expectIconOnlyMainToolbar(toolbar: Locator) {
 
 export async function mountReaderToolRail(page: BrowserPage, fixture = 'reader-toolbar-layout', root = 'toolbar-root') {
   page.setDefaultTimeout(5_000)
-  const bundle = await build({ entryPoints: [join(ROOT, 'tests', 'modules', 'viewer', `${fixture}.web.fixture.tsx`)],
+  const bundle = await build({ entryPoints: [join(ROOT, 'tests/surfaces/client/viewer/fixtures', `${fixture}.web.fixture.tsx`)],
     bundle: true, write: false, format: 'iife', platform: 'browser' })
   await page.setContent(`<div id="${root}" style="height:100%;width:100%"></div>`)
   const css = await Promise.all(['reader.css', 'reading-sidebar.css', 'annotation-comment-card.css', 'glass.css']
@@ -109,7 +109,7 @@ export async function mountReaderToolRail(page: BrowserPage, fixture = 'reader-t
   await page.locator('[data-pdf-tool-rail]').waitFor()
 }
 
-export type ToolRailInput = Partial<import("../../modules/viewer/reader-toolbar-layout.web.fixture.tsx").ReaderToolbarLayoutInput>
+export type ToolRailInput = Partial<import("../../surfaces/client/viewer/fixtures/reader-toolbar-layout.web.fixture.tsx").ReaderToolbarLayoutInput>
 
 export type ToolRailFixture = { set(input: ToolRailInput): void; calls(): string[]; resetCalls(): void }
 
@@ -137,7 +137,7 @@ export async function saveToolRailShot(page: BrowserPage, name: string) {
   await writeFile(join(directory, `${name}.json`), JSON.stringify(boxes, null, 2))
 }
 
-export type ReaderSaveInput = import("../../modules/viewer/reader-save.web.fixture.tsx").ReaderSaveFixtureInput
+export type ReaderSaveInput = import("../../surfaces/client/viewer/fixtures/reader-save.web.fixture.tsx").ReaderSaveFixtureInput
 
 export type ReaderSaveFixture = { set(input: ReaderSaveInput): void; calls(): number[]; errors(): string[]; resolve(): void; reject(): void }
 

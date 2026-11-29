@@ -83,6 +83,13 @@ test('OCR service wraps backend faults and propagates caller cancellation and ti
     await assert.rejects(pending, errorCode('cancelled'))
     await assert.rejects(service.recognize({ ...request(), timeoutMs: 1 }), errorCode('timeout'))
   } finally { stop(); service.dispose() }
+  const oversized = new HostOcrService(() => descriptor.id)
+  oversized.register(backend({ async recognize() {
+    return { ...output(), warnings: Array.from({ length: 30 }, () => 'x'.repeat(2_300)) }
+  } }))
+  try {
+    await assert.rejects(oversized.recognize(request()), errorCode('limit-exceeded'))
+  } finally { oversized.dispose() }
 })
 
 test('disposing staged image storage cancels auxiliary consumers and releases producer pins', async () => {

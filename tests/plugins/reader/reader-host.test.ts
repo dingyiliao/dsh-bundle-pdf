@@ -1035,3 +1035,21 @@ test('Host teardown closes every domain even when one route disposal rejects', a
   assert.equal(runtime.closed.length, runtime.opened.length, 'a second teardown must not close domains twice')
   await runtime.disposeEffects().catch(() => undefined)
 })
+
+test('Host embedding test route checks configured availability and rejects non-object payloads', async (t) => {
+  const assets = await assetFixture(t), runtime = host()
+  await apply(runtime.ctx, runtime.config, assets)
+  try {
+    const route = runtime.routes.get('/api/pdf.embedding.test')!
+    const ok = responseSchema.parse((await (await route.fetch(infoRequest({
+      type: 'client-request', method: 'pdf.embedding.test', rpcId: 'embed-check-1', payload: {},
+    }))).json()).result)
+    assert.deepEqual(ok, { ok: true, value: { status: 'disabled' } })
+
+    const invalid = responseSchema.parse((await (await route.fetch(infoRequest({
+      type: 'client-request', method: 'pdf.embedding.test', rpcId: 'embed-check-2', payload: 'not-an-object',
+    }))).json()).result)
+    assert.equal(invalid.ok, false)
+    assert.equal(invalid.error.code, 'pdf/embedding-test-failed')
+  } finally { await runtime.disposeEffects() }
+})

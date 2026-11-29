@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { ROOT } from '../support/scaffold.ts'
 
 it('keeps concurrent activity ordered, cancelable, timed, and inside a narrow reader', async () => {
-  const bundle = await build({ entryPoints: [join(ROOT, 'tests', 'modules', 'viewer', 'floating-status.web.fixture.tsx')],
+  const bundle = await build({ entryPoints: [join(ROOT, 'tests/surfaces/client/viewer/fixtures/floating-status.web.fixture.tsx')],
     bundle: true, write: false, format: 'iife', platform: 'browser' })
   const browser = await launchBrowser()
   try {

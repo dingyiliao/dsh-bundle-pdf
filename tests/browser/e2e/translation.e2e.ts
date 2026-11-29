@@ -9,7 +9,7 @@ import { type Browser } from 'playwright'
 import { FILE_NAME, sourcePdf } from '../support/documents.ts'
 
 it('forwards exact selections through the real translation adapter and renders controlled provider JSON in a narrow sidebar (not online semantics)', async () => {
-  const bundle = await build({ entryPoints: [join(ROOT, 'tests', 'modules', 'viewer', 'translation-recovery.web.fixture.tsx')],
+  const bundle = await build({ entryPoints: [join(ROOT, 'tests/surfaces/client/viewer/fixtures/translation-recovery.web.fixture.tsx')],
     bundle: true, write: false, format: 'iife', platform: 'browser' })
   const browser = await launchBrowser()
   try {

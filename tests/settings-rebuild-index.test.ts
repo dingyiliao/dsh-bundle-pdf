@@ -116,3 +116,66 @@ test('index rebuild settings show progress and recovery, fence duplicates, and c
 
   }
 })
+
+test('embedding connection checks report each status, surface errors, fence duplicates, and cancel on owner replacement', async () => {
+  const { dom, restore: restoreDom } = createDom()
+  const { createRoot } = await import('react-dom/client')
+  const container = dom.document.getElementById('root')!, root = createRoot(container)
+  let owner: ConfigForm = formFor(ready())
+  let calls = 0, signal!: AbortSignal
+  let finish!: (value: { status: 'available' | 'disabled' | 'not-configured' | 'unavailable' }) => void
+  let perform: () => Promise<{ status: 'available' | 'disabled' | 'not-configured' | 'unavailable' }> =
+    () => new Promise(resolve => { finish = resolve })
+  const testEmbedding = (active: AbortSignal) => { calls++; signal = active; return perform() }
+  const render = () => root.render(React.createElement(Settings, { form: owner, t: key => key,
+    translationEngines: [], testEmbedding }))
+  const button = (label: string) => {
+    const control = [...container.querySelectorAll('button')].find(node => node.textContent === label)
+    assert.ok(control, `button ${label} exists`)
+    return control
+  }
+  let unmounted = false
+  try {
+    await act(async () => { render() })
+    await act(async () => { button('测试服务器连接').click(); button('测试服务器连接').click() })
+    assert.equal(calls, 1)
+    assert.ok(button('正在测试服务器…').disabled)
+    await act(async () => { finish({ status: 'available' }) })
+    assert.match(container.textContent ?? '', /服务器连接正常。/)
+
+    for (const [status, expected] of [
+      ['disabled', '语义检索已禁用。'],
+      ['not-configured', 'Embedding 引擎尚未配置。'],
+      ['unavailable', '服务器不可用。'],
+    ] as const) {
+      perform = async () => ({ status })
+      await act(async () => { button('测试服务器连接').click() })
+      assert.match(container.textContent ?? '', new RegExp(expected))
+    }
+
+    perform = async () => { throw new Error('Timed out') }
+    await act(async () => { button('测试服务器连接').click() })
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? '', /测试失败：Timed out/)
+
+    perform = async () => { throw 'socket closed' }
+    await act(async () => { button('测试服务器连接').click() })
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? '', /测试失败：socket closed/)
+
+    perform = () => new Promise(resolve => { finish = resolve })
+    await act(async () => { button('测试服务器连接').click() })
+    const oldSignal = signal
+    owner = formFor(ready())
+    await act(async () => { render() })
+    assert.equal(oldSignal.aborted, true)
+    await act(async () => { finish({ status: 'available' }) })
+    assert.equal(container.textContent?.includes('服务器连接正常。'), false)
+
+    await act(async () => { button('测试服务器连接').click() })
+    await act(async () => { root.unmount(); unmounted = true })
+    assert.equal(signal.aborted, true)
+    finish({ status: 'available' })
+  } finally {
+    if (!unmounted) await act(async () => { root.unmount() })
+    restoreDom()
+  }
+})

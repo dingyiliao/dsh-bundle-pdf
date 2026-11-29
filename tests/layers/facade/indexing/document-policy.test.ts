@@ -210,3 +210,29 @@ test('release callbacks for an older pending write cannot evict a newer admitted
     assert.equal(f.state.reads, 2, 'the final entry is evicted only after its newest commit')
   } finally { firstGate.resolve(); secondGate.resolve(); await f.api.dispose() }
 })
+
+test('settled retries a previously failed persistence write, rejects after disposal, and defaults restores global flags', async () => {
+  const f = fixture(), path = '/retry-settled.pdf'
+  f.state.onPut = () => { throw new Error('initial put failed') }
+  await assert.rejects(f.api.configure(path, 0, { indexScanPages: false, indexImageDescriptions: true }), /initial put failed/)
+  f.state.onPut = undefined
+  await f.api.settled(path)
+  assert.deepEqual(f.api.snapshot(path, 'a').policy, { indexScanPages: true, indexImageDescriptions: false })
+  await f.api.configure(path, 0, { indexScanPages: false, indexImageDescriptions: true })
+  assert.equal(f.api.snapshot(path, 'a').revision, 1)
+  await f.api.defaults(path, 1)
+  assert.deepEqual(f.api.snapshot(path, 'a').policy, { indexScanPages: true, indexImageDescriptions: false })
+  assert.equal(f.api.snapshot(path, 'a').revision, 2)
+  await f.api.dispose()
+
+  const closing = fixture(), brokenPath = '/closed-broken.pdf', entered = deferred(), gate = deferred()
+  closing.state.onPut = async () => { entered.resolve(); await gate.promise; throw new Error('disk offline') }
+  const failedWrite = closing.api.configure(brokenPath, 0, { indexScanPages: false, indexImageDescriptions: true })
+  await entered.promise
+  const waitingSettled = closing.api.settled(brokenPath)
+  const disposing = closing.api.dispose()
+  gate.resolve()
+  await assert.rejects(failedWrite, /disk offline/)
+  await assert.rejects(waitingSettled, /disk offline/)
+  await disposing
+})

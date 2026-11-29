@@ -339,3 +339,35 @@ for (const kind of ['search', 'availability'] as const) {
     } finally { gate.resolve(); await f.api.dispose() }
   })
 }
+
+test('disabled staging clears pending rebuilds, defaults reset policy, and mid-flight policy or disable transitions fail closed', async () => {
+  const f = fixture()
+  try {
+    await f.api.stage('a', 'doc-a', true)
+    assert.ok(f.api.selection(f.documents[0]!))
+    f.updateDefaults({ embeddingEngine: 'none' })
+    await f.api.stage('a', 'doc-a', true)
+    assert.equal(f.api.selection(f.documents[0]!), undefined)
+    await assert.rejects(f.api.prepare('a', { documentId: 'doc-a' }, signal), { code: 'pdf/retrieval-engine-unavailable' })
+
+    f.updateDefaults({ embeddingEngine: 'embed-a' })
+    await f.api.configure('a', 'doc-a', 0, { indexScanPages: false, indexImageDescriptions: true })
+    assert.equal(f.api.settings('a', 'doc-a').revision, 1)
+    await f.api.configure('a', 'doc-a', 1)
+    assert.deepEqual(f.api.settings('a', 'doc-a').policy, { indexScanPages: true, indexImageDescriptions: false })
+
+    f.state.onPrepare = async () => { f.updateDefaults({ embeddingEngine: 'none' }) }
+    await assert.rejects(f.api.prepare('a', { documentId: 'doc-a' }, signal), { code: 'pdf/retrieval-engine-unavailable' })
+    f.state.onPrepare = undefined
+
+    f.updateDefaults({ embeddingEngine: 'embed-a' })
+    f.state.onAvailability = async () => {
+      const rev = f.api.settings('a', 'doc-a').revision
+      await f.api.configure('a', 'doc-a', rev, { indexScanPages: false, indexImageDescriptions: true })
+    }
+    const changedAvailability = await f.api.availability('a', signal, 'doc-a')
+    assert.equal(changedAvailability.status, 'unavailable')
+    assert.match(changedAvailability.reason ?? '', /changed during the capability check/)
+    f.state.onAvailability = undefined
+  } finally { await f.api.dispose() }
+})

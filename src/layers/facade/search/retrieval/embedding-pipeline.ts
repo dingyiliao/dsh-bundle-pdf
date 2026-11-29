@@ -49,10 +49,9 @@ export async function embedIndexStep(
   const frames = new Map<number, Frame>()
   const rows = new Map<string, { text: string; targets: Array<{ frame: Frame; chunk: RetrievalChunk }> }>()
   let batches = 0, bytes = 0
-  const assign = (frame: Frame, chunk: RetrievalChunk, encoded: StoredIndexPage['vectors'][string], key?: string, computed = false) => {
+  const assign = (frame: Frame, chunk: RetrievalChunk, encoded: StoredIndexPage['vectors'][string], key: string, computed = false) => {
     frame.record.vectors[chunk.id] = encoded
-    if (key) frame.vectorKeys[chunk.id] = key
-    else delete frame.vectorKeys[chunk.id]
+    frame.vectorKeys[chunk.id] = key
     frame.changed = true
     if (computed) frame.computed++
   }

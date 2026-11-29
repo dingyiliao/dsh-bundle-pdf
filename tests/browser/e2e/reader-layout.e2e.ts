@@ -454,7 +454,7 @@ it('lets the left tool rail coexist with selection actions, full annotation acti
 }, 60_000)
 
 it('keeps all six real sidebar panel headings above scrolling content at narrow widths and low heights (layout regression)', async () => {
-  const bundle = await build({ entryPoints: [join(ROOT, 'tests', 'modules', 'viewer', 'sidebar-panel-layout.web.fixture.tsx')],
+  const bundle = await build({ entryPoints: [join(ROOT, 'tests/surfaces/client/viewer/fixtures/sidebar-panel-layout.web.fixture.tsx')],
     bundle: true, write: false, format: 'iife', platform: 'browser' })
   const css = await Promise.all(['reader.css', 'reading-sidebar.css'].map(file => readFile(join(ROOT, 'src/surfaces/client', file), 'utf8')))
   const screenshots = join(ROOT, '.test-output', 'sidebar-panel-layout')

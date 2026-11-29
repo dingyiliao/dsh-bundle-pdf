@@ -61,7 +61,7 @@ it('renders a distant note page when a wide PDF leaves it outside the horizontal
 
 it('virtualizes annotation rows while keeping filters and heading fixed through scrolling and excerpt revisits', async () => {
   const bundle = await build({
-    entryPoints: [join(ROOT, 'tests', 'modules', 'viewer', 'annotation-list.web.fixture.tsx')], bundle: true, write: false,
+    entryPoints: [join(ROOT, 'tests/surfaces/client/viewer/fixtures/annotation-list.web.fixture.tsx')], bundle: true, write: false,
     platform: 'browser', format: 'iife', target: 'chrome120', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   })

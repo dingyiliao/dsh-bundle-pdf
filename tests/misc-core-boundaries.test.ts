@@ -3,6 +3,7 @@ import test from 'node:test'
 import { inspectFixturePdf } from './fixtures/native-document.ts'
 import { onePagePdf, pdfDict } from './fixtures/pdf-fixture-kit.ts'
 import { createPdfApi } from '../src/surfaces/client/adapters/remote/pdf-api.ts'
+import { wireSnapshotSchema } from '../src/contracts/rpc/workspace.ts'
 import { projectPdfOperations } from '../src/layers/document/annotations/index.ts'
 import type { NewPdfAnnotation, PdfAnnotationOperation, PdfDocumentInfo } from '../src/shared/pdf-types.ts'
 import { NavigationHistory, type NavigationPosition } from '../src/shared/navigation-history.ts'
@@ -58,6 +59,12 @@ test('changing history capacity cancels a pending navigation before its viewport
   release()
   assert.deepEqual(await jump, { status: 'cancelled' })
   assert.equal(history.size, 0)
+  assert.throws(() => history.jump({ ...from, scale: 0 }, { capture: () => from, apply: async () => to }), RangeError)
+  const parsed = wireSnapshotSchema.parse({ id: 'doc', path: '/document.pdf', sourceVersion: 's', contentVersion: 'c',
+    revision: 0, dirty: false, canUndo: false, canRedo: false, conflict: false,
+    reader: { bytesHash: `sha256:${'a'.repeat(64)}`, generation: 1, protocolVersion: 1 },
+    document: { ...document(), outline: [{ id: 'o-1', title: 'Intro', page: 1, children: [] }] } })
+  assert.equal(parsed.document?.outline?.[0]?.title, 'Intro')
 })
 
 test('client replays a lost mutation reply only once with its original identity', async () => {
