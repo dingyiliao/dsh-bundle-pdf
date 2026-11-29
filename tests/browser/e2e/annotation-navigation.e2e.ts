@@ -536,8 +536,30 @@ it('keeps active pages bounded while navigating to a distant page through the in
     const selectionToolbar = reader.getByRole('toolbar', { name: 'Selected text actions' })
     await selectionToolbar.waitFor({ state: 'visible' })
 
-    // The selected pages leave the viewport but keep their live text nodes and
-    // native range; otherwise a cross-page selection is lost on virtualization.
+    // While part of a cross-page selection remains visible on page 2, page 1
+    // stays pinned above the viewport with its live text nodes and Range intact.
+    await reader.locator('.dsh-pdf-scroll').evaluate(scroll => {
+      const first = scroll.querySelector<HTMLElement>('[data-pdf-page="1"]')
+      if (!first) throw new Error('Page 1 must be mounted before scrolling')
+      scroll.scrollTop += first.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top + 8
+    })
+    await expect.poll(() => reader.locator('[data-pdf-page="1"]').evaluate(element => {
+      const viewport = element.closest('.dsh-pdf-scroll')!.getBoundingClientRect()
+      return element.getBoundingClientRect().bottom < viewport.top
+    })).toBe(true)
+    await reader.locator('.dsh-pdf-scroll').evaluate(() => new Promise<void>(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    expect(await reader.locator('[data-pdf-page="1"] [data-pdf-text="active"]').textContent())
+      .toContain('Browser PDF page 1')
+    expect(await reader.locator('[data-pdf-page="2"] [data-pdf-text="active"]').textContent())
+      .toContain('Browser PDF page 2')
+    const preservedText = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+    expect(preservedText).toContain('Browser PDF page 1')
+    expect(preservedText).toContain('Browser PDF page 2')
+
+    // Scrolling until every selected fragment leaves the viewport cancels the
+    // selection and lets virtualization release the earlier pages.
     await reader.locator('.dsh-pdf-scroll').evaluate((scroll, count) => {
       const windowed = scroll.querySelector<HTMLElement>('.dsh-pdf-windowed-pages')
       if (windowed) { scroll.scrollTop = windowed.offsetHeight / count * 5; return }
@@ -546,17 +568,9 @@ it('keeps active pages bounded while navigating to a distant page through the in
       scroll.scrollTop = destination.offsetTop
     }, LARGE_PAGE_COUNT)
     await reader.locator('[data-pdf-page="6"]').waitFor({ state: 'attached' })
-    await expect.poll(() => reader.locator('[data-pdf-page="1"]').evaluate(element => {
-      const viewport = element.closest('.dsh-pdf-scroll')!.getBoundingClientRect()
-      return element.getBoundingClientRect().bottom < viewport.top
-    })).toBe(true)
-    expect(await reader.locator('[data-pdf-page="1"] [data-pdf-text="active"]').textContent())
-      .toContain('Browser PDF page 1')
-    expect(await reader.locator('[data-pdf-page="2"] [data-pdf-text="active"]').textContent())
-      .toContain('Browser PDF page 2')
-    const preservedText = await page.evaluate(() => window.getSelection()?.toString() ?? '')
-    expect(preservedText).toContain('Browser PDF page 1')
-    expect(preservedText).toContain('Browser PDF page 2')
+    await selectionToolbar.waitFor({ state: 'hidden' })
+    await expect.poll(() => reader.locator('[data-pdf-page="1"]').count()).toBe(0)
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('')
     expect(await reader.locator('.dsh-pdf-page').count()).toBeLessThan(20)
 
     // Page navigation stays in the sidebar in either width, and malformed
