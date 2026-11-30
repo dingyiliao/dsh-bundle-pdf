@@ -4,7 +4,7 @@ import { EmbeddingError } from '../../../../src/engines/embedding/sdk/types.ts'
 import { OcrError } from '../../../../src/engines/ocr/sdk/types.ts'
 import { ImageUnderstandingError } from '../../../../src/engines/image/service/service.ts'
 import { createIndexingDiagnostics, type PrefetchDiagnosticEvent } from '../../../../src/layers/facade/indexing/indexing-diagnostics.ts'
-import { indexingDiagnosticsResultSchema } from '../../../../src/contracts/indexing-diagnostics.ts'
+import { indexingDiagnosticsResultSchema } from '../../../../src/contracts/indexing.ts'
 import { recordIndexPerformance } from '../../../../src/shared/indexing-performance-runtime.ts'
 
 const base = { sessionId: 'session', documentId: 'document', occurrence: 1 }

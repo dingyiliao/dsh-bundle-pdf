@@ -1,6 +1,6 @@
 import type { PdfRect } from '../pdf-types.js'
 import type { NativeTextContent } from '../native.js'
-import { joinPositionedText } from '../page-text.js'
+import { joinPositionedText, splitsScalar } from '../page-text.js'
 
 export interface TextTargetRange {
   rect: PdfRect
@@ -33,12 +33,6 @@ export function locateTextRange(content: NativeTextContent, startQuote?: string,
     fail('pdf/invalid-text-range', 'The text range is empty or its end anchor precedes its start anchor')
   }
   return locateTextOffsetRange(content, start, end, requireReadingOrder)
-}
-
-function splitsScalar(text: string, offset: number): boolean {
-  const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset)
-  return offset > 0 && offset < text.length && before >= 0xd800 && before <= 0xdbff
-    && after >= 0xdc00 && after <= 0xdfff
 }
 
 /** Reject obvious column-order ambiguity, without treating ordinary run/word spacing as a column. */

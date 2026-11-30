@@ -16,21 +16,28 @@ export type ToolCursor = z.infer<typeof cursorSchema>
 export type ToolCursorIdentity = Pick<ToolCursor,
   'kind' | 'sessionId' | 'documentId' | 'contentVersion' | 'revision' | 'sourceDigest' | 'queryHash'>
 
-/** A continuation is a versioned locator, never authorization to access another document. */
-export function encodeToolCursor(value: ToolCursor): string {
+export function encodeJsonCursor(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url')
 }
 
-export function decodeToolCursor(value: string): ToolCursor {
+export function decodeJsonCursor<T>(value: string, schema: z.ZodType<T>, message: string): T {
   try {
     if (value.length > 4096) throw new Error('Cursor too long')
     const decoded = Buffer.from(value, 'base64url')
     if (decoded.toString('base64url') !== value) throw new Error('Non-canonical cursor')
-    return cursorSchema.parse(JSON.parse(decoded.toString('utf8')) as unknown)
+    return schema.parse(JSON.parse(decoded.toString('utf8')) as unknown)
   } catch {
-    throw Object.assign(new Error('Invalid PDF cursor; restart from the first window'),
-      { code: 'pdf/invalid-window' })
+    throw Object.assign(new Error(message), { code: 'pdf/invalid-window' })
   }
+}
+
+/** A continuation is a versioned locator, never authorization to access another document. */
+export function encodeToolCursor(value: ToolCursor): string {
+  return encodeJsonCursor(value)
+}
+
+export function decodeToolCursor(value: string): ToolCursor {
+  return decodeJsonCursor(value, cursorSchema, 'Invalid PDF cursor; restart from the first window')
 }
 
 export function assertToolCursorIdentity(cursor: ToolCursor, expected: ToolCursorIdentity): void {

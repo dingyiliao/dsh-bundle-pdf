@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { locateTextRange } from '../../../shared/geometry/text-target.js'
-import { joinPageText } from '../../../shared/page-text.js'
+import { joinPageText, splitsScalar } from '../../../shared/page-text.js'
 import type { HostWorkspaceSnapshot, WorkingCopyReadPort } from '../../document/working-copy/index.js'
-import { readEvidencePageText, type AgentPageReadPort } from './agent-page-read.js'
+import type { AgentPageReadPort } from './agent-page-read.js'
 import { evidenceSha256 } from './provenance.js'
 import { savedTextReferenceSchema, savedTextRangeReferenceSchema,
   type EvidenceReferenceStore, type PdfTextEvidence } from './reference-store.js'
@@ -28,10 +28,6 @@ function same(left: ReturnType<typeof identity>, right: ReturnType<typeof identi
   return left.documentId === right.documentId && left.sourcePath === right.sourcePath
     && left.sourceDigest === right.sourceDigest && left.sourceVersion === right.sourceVersion
     && left.contentVersion === right.contentVersion && left.revision === right.revision
-}
-function splitsScalar(text: string, offset: number): boolean {
-  return text.charCodeAt(offset - 1) >= 0xd800 && text.charCodeAt(offset - 1) <= 0xdbff
-    && text.charCodeAt(offset) >= 0xdc00 && text.charCodeAt(offset) <= 0xdfff
 }
 
 /** Pure evidence primitives: read existing evidence or resolve a specifically bounded passage. */
@@ -116,7 +112,11 @@ export function createTextRangeReferences(workspaces: WorkingCopyReadPort, pages
     const rebound: PdfTextEvidence[] = []
     for (const { evidence, pageTextDigest } of saved.pages) {
       if (evidence.page > initial.document.pageCount) fail('pdf/stale-reader', 'Referenced page no longer exists')
-      const read = await readEvidencePageText(pages, sessionId, documentId, evidence.page, signal, evidence.extraction)
+      signal.throwIfAborted()
+      if (evidence.extraction === 'local-ocr') {
+        fail('pdf/text-representation-unavailable', `Page ${evidence.page} no longer provides the saved local OCR representation; read the page again for current evidence`)
+      }
+      const read = await pages.readPageText(sessionId, documentId, evidence.page, signal)
       await check(sessionId, initial, signal)
       if (!same(identity(initial), identity(read.snapshot))) fail('pdf/stale-reader', 'Page text came from another PDF version')
       const text = joinPageText(read.content.items)
@@ -154,7 +154,8 @@ export function createTextRangeReferences(workspaces: WorkingCopyReadPort, pages
     const evidence: PdfTextEvidence[] = []
     let totalChars = 0
     for (let page = start.page; page <= end.page; page++) {
-      const read = await readEvidencePageText(pages, sessionId, documentId, page, signal)
+      signal.throwIfAborted()
+      const read = await pages.readPageText(sessionId, documentId, page, signal)
       await check(sessionId, initial, signal)
       if (!same(identity(initial), identity(read.snapshot))) fail('pdf/stale-reader', 'PDF changed while resolving a continuous range')
       const geometry = locateTextRange(read.content, page === start.page ? start.quote : undefined,
@@ -180,7 +181,8 @@ export function createTextRangeReferences(workspaces: WorkingCopyReadPort, pages
       const start = Math.max(0, offset - cursor)
       const end = Math.min(page.snapshot.text.length, matchedEnd - cursor)
       if (start < end) {
-        const read = await readEvidencePageText(pages, sessionId, documentId, page.page, signal, page.extraction)
+        signal.throwIfAborted()
+        const read = await pages.readPageText(sessionId, documentId, page.page, signal)
         if (!same(identity(initial), identity(read.snapshot))) fail('pdf/stale-reader', 'PDF changed while narrowing evidence')
         const fullText = joinPageText(read.content.items)
         if (evidenceSha256(fullText) !== page.pageTextDigest) fail('pdf/stale-reader', 'Page text changed while narrowing evidence')

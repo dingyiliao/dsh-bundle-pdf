@@ -1,6 +1,6 @@
 export { evidenceSha256, imageEvidenceSource, imageEvidenceSourceFromDigests } from './provenance.js'
 export { createTextEvidence, rememberTextEvidence } from './text-evidence.js'
-export { assertFreshSource } from './source-freshness.js'
+export { assertFreshSource, freshSourceReader } from './source-freshness.js'
 export type { FreshSourceRead } from './source-freshness.js'
 export { createTextReferenceResolver } from './text-target.js'
 export { describeEvidenceCapabilities } from './capabilities.js'

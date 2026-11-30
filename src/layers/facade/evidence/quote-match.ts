@@ -1,12 +1,9 @@
+import { splitsScalar } from '../../../shared/page-text.js'
+
 export type QuoteMatchMode = 'exact' | 'whitespace-normalized'
 
 function fail(code: string, message: string, details?: object): never {
   throw Object.assign(new Error(message), { code, ...details })
-}
-
-function splitsScalar(text: string, offset: number): boolean {
-  return text.charCodeAt(offset - 1) >= 0xd800 && text.charCodeAt(offset - 1) <= 0xdbff
-    && text.charCodeAt(offset) >= 0xdc00 && text.charCodeAt(offset) <= 0xdfff
 }
 
 /** Collapse whitespace runs only; every normalized UTF-16 unit retains its original bounds.

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { EngineDirectory, engineProbe, engineCacheIdentity, validateEngineConfiguration,
+import { EngineDirectory, engineProbe, engineCacheIdentity, runEngineTask, validateEngineConfiguration,
   type BackendCacheIdentity, type EngineCacheIdentity, type EngineBinding, type EngineConfiguration,
   type EngineDescriptor } from '../../spi/index.js'
 
@@ -157,29 +157,19 @@ export class HostImageUnderstandingService {
     let config: EngineConfiguration
     try { config = validateEngineConfiguration(this.backends.descriptor(backend.descriptor.id)!, selected.config) }
     catch (cause) { throw new ImageUnderstandingError('pdf/image-not-configured', 'The selected image configuration is invalid.', { cause }) }
-    const controller = new AbortController()
-    this.tasks.set(controller, backend)
-    const cancel = () => controller.abort(request.signal.reason)
-    request.signal.addEventListener('abort', cancel, { once: true })
-    if (request.signal.aborted) cancel()
-    const timer = setTimeout(() => controller.abort(new ImageUnderstandingError('pdf/image-timeout',
-      'Image understanding exceeded its time limit.')), 120_000)
-    let onAbort: (() => void) | undefined
-    const cancellation = new Promise<never>((_, reject) => {
-      onAbort = () => reject(controller.signal.reason)
-      controller.signal.addEventListener('abort', onAbort, { once: true })
-      if (controller.signal.aborted) onAbort()
-    })
-    try {
-      controller.signal.throwIfAborted()
-      const available = await Promise.race([backend.availability(request.sessionId, controller.signal, config), cancellation])
-      controller.signal.throwIfAborted()
+    return runEngineTask(this.tasks, backend, request.signal, 120_000, {
+      cancelled: reason => reason,
+      timeout: () => new ImageUnderstandingError('pdf/image-timeout', 'Image understanding exceeded its time limit.'),
+      wrap: error => error instanceof ImageUnderstandingError ? error
+        : new ImageUnderstandingError('pdf/image-failed', 'The selected image backend could not understand this image.', { cause: error }),
+    }, async signal => {
+      const available = await backend.availability(request.sessionId, signal, config)
+      signal.throwIfAborted()
       if (!available.available) throw new ImageUnderstandingError('pdf/image-unavailable', available.reason)
-      // A contributor sees immutable request metadata and a private copy of the image bytes.
-      const result = await Promise.race([backend.understand({ ...request, image: {
+      const result = await backend.understand({ ...request, image: {
         ...request.image, data: request.image.data.slice(),
-      }, signal: controller.signal }, config), cancellation])
-      controller.signal.throwIfAborted()
+      }, signal }, config)
+      signal.throwIfAborted()
       if (this.disposed || this.backends.get(backend.descriptor.id) !== backend) {
         throw new ImageUnderstandingError('pdf/image-unavailable', 'The selected image backend was removed.')
       }
@@ -195,16 +185,7 @@ export class HostImageUnderstandingService {
           ...(result.model ? { model: result.model } : {}) },
         ...(result.limitations ? { limitations: result.limitations } : {}),
       }
-    } catch (error) {
-      if (controller.signal.aborted) throw controller.signal.reason
-      if (error instanceof ImageUnderstandingError) throw error
-      throw new ImageUnderstandingError('pdf/image-failed', 'The selected image backend could not understand this image.', { cause: error })
-    } finally {
-      clearTimeout(timer)
-      request.signal.removeEventListener('abort', cancel)
-      if (onAbort) controller.signal.removeEventListener('abort', onAbort)
-      this.tasks.delete(controller)
-    }
+    })
   }
 
   dispose(): void {

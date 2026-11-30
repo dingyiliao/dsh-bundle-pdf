@@ -1,4 +1,4 @@
-import { createIndexingCache } from '../../surfaces/host/io/indexing-cache.js'
+import { createRetrievalStore } from '../../layers/derived/storage/retrieval-store.js'
 import { createReaderIndexing } from '../../layers/facade/indexing/reader/runtime.js'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -21,7 +21,7 @@ import { createPdfOcrDispatch } from '../../surfaces/host/routes/ocr-transport.j
 import { createPdfRegionDispatch } from '../../surfaces/host/routes/evidence/region.js'
 import { createPdfSelectionDispatch } from '../../surfaces/host/routes/evidence/selection.js'
 import { createPdfImageEvidenceResolver, type PdfImageEvidenceResolver } from '../../surfaces/host/routes/image-transport.js'
-import { freshSourceReader } from '../../layers/facade/evidence/fresh-source.js'
+import { freshSourceReader } from '../../layers/facade/evidence/source-freshness.js'
 import { registerAssets } from '../../surfaces/host/routes/assets.js'
 import { registerPdfAgentTools } from '../../surfaces/host/tools/agent-tools.js'
 import { registerPdfSystemPrompt } from '../../surfaces/host/tools/system-prompt.js'
@@ -41,12 +41,11 @@ import { createPdfService } from '../../capabilities/pdfium/index.js'
 import type { PdfNativeService } from '../native.js'
 import { ImageUnderstandingError } from '../../engines/image/service/index.js'
 import { CapabilityRegistry } from '../../capabilities/index.js'
-import { createLocalTextRecovery } from '../../engines/ocr/backends/local-text-recovery.js'
+import { createLocalTextRecovery } from '../../engines/ocr/backends/local-tesseract.js'
 import { createPageOcrArtifacts } from '../../layers/derived/content/cache/page-ocr-artifacts.js'
 import { recordIndexPerformance } from '../../shared/indexing-performance-runtime.js'
 import { EngineCatalog, engineBinding, engineCatalogRequestSchema } from '../../engines/spi/index.js'
-import { RETRIEVAL_REBUILD_METHOD, retrievalRebuildRequestSchema } from '../../contracts/retrieval-index.js'
-import { EMBEDDING_TEST_METHOD } from '../../contracts/embedding-check.js'
+import { EMBEDDING_TEST_METHOD, RETRIEVAL_REBUILD_METHOD, retrievalRebuildRequestSchema } from '../../contracts/indexing.js'
 import { defaultSettings } from '../../shared/contracts.js'
 import type { PdfDocumentInfo } from '../../shared/pdf-types.js'
 
@@ -137,8 +136,11 @@ export async function apply(
   const agentNavigation = createAgentNavigation(workspaces, readerContexts)
   const transportLifetime = new AbortController()
   const profile = ctx.get('profileContext')
-  const indexCache = createIndexingCache({ directory: resolveRetrievalStoreDirectory(profile, suffix) })
-  const retrievalCache = indexCache.cache
+  const retrievalCache = createRetrievalStore({
+    directory: resolveRetrievalStoreDirectory(profile, suffix),
+    maxRecordBytes: 64 * 1024 * 1024,
+    onMetric: recordIndexPerformance,
+  })
   const pdfService = createPdfService(workspaces, {
     executable: ctx.pdfNative.executable,
     subprocess: ctx.subprocess,
@@ -249,7 +251,7 @@ export async function apply(
       // Draining queued position writes comes first: they resolve the working
       // copy they belong to, so releasing workspaces first would drop them.
       for (const close of [async () => { await Promise.allSettled([...pendingRequests]) }, async () => { await prefetchDrain }, async () => { await retrievalDrain },
-        () => positions.dispose(), () => drain, () => pdfService.dispose(), () => indexCache.dispose(),
+        () => positions.dispose(), () => drain, () => pdfService.dispose(), () => retrievalCache.dispose(),
         async () => { indexingDiagnostics.dispose(); await indexingLog.dispose() },
         () => policyDomain.close(), () => evidenceDomain.close(), () => positionDomain.close(), () => domain.close()]) {
         try { await close() } catch (error) { failures.push(error) }

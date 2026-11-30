@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { indexingProgressSchema } from '../../../contracts/indexing.js'
 import { withIndexPerformance } from '../../../shared/indexing-performance-runtime.js'
 import type { RetrievalProgress } from '../search/retrieval/types.js'
-import type { IndexPerformanceMetric } from '../../../shared/indexing-performance.js'
+import type { IndexPerformanceMetric } from '../../../shared/indexing-performance-runtime.js'
 import type { IndexingDiagnosticActivity } from '../../derived/content/index.js'
 export type { IndexingDiagnosticActivity } from '../../derived/content/index.js'
 

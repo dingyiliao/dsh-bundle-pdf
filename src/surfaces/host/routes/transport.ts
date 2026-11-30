@@ -110,19 +110,22 @@ export function registerPdfTransport(
   })
 }
 
-class RequestTooLarge extends Error {}
+export class RequestTooLarge extends Error {}
 
-async function readBoundedRequest(request: Request, maxBytes: number): Promise<string> {
+export async function readBoundedRequest(request: Request, maxBytes: number): Promise<string> {
   const declared = request.headers.get('content-length')
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) throw new RequestTooLarge()
   if (request.body === null) return ''
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
   let length = 0
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  request.signal.addEventListener('abort', cancel, { once: true })
   try {
     while (true) {
       request.signal.throwIfAborted()
       const next = await reader.read()
+      request.signal.throwIfAborted()
       if (next.done) break
       length += next.value.byteLength
       if (length > maxBytes) throw new RequestTooLarge()
@@ -132,6 +135,7 @@ async function readBoundedRequest(request: Request, maxBytes: number): Promise<s
     await reader.cancel().catch(() => undefined)
     throw error
   } finally {
+    request.signal.removeEventListener('abort', cancel)
     reader.releaseLock()
   }
   const bytes = new Uint8Array(length)

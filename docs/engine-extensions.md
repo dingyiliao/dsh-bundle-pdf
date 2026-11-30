@@ -188,8 +188,7 @@ engine unload or replacement.
   explicit. An index build may send document images/text before a search query.
 - OCR geometry and generated descriptions do not certify native text positions.
   Extensions do not replace document authorization, evidence validation or shared
-  draft ownership. The Reader's automatic character-layer repair is a separate
-  local path, not an extension-selected OCR request.
+  draft ownership.
 
 The [example tests](https://github.com/dingyiliao/dsh-bundle-pdf/blob/main/tests/examples/engine-extensions.test.ts) exercise the actual
 HTTP adapters, registration, configuration, cancellation and unload with mocked

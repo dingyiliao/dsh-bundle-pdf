@@ -1,4 +1,4 @@
-import { EngineDirectory, validateEngineConfiguration, type EngineBinding, type EngineConfiguration } from '../../spi/index.js'
+import { EngineDirectory, runEngineTask, validateEngineConfiguration, type EngineBinding, type EngineConfiguration } from '../../spi/index.js'
 import { EmbeddingError, type EmbeddingAvailability, type EmbeddingEngine, type EmbeddingLimits,
   type EmbeddingModel, type EmbeddingRequest, type EmbeddingResult } from './types.js'
 
@@ -142,32 +142,16 @@ export class EmbeddingRegistry {
       throw new EmbeddingError('invalid-request', 'The embedding deadline is invalid.')
     }
     const timeoutMs = Math.min(requestedTimeout ?? this.limits.timeoutMs, this.limits.timeoutMs)
-    const controller = new AbortController()
-    this.tasks.set(controller, engine)
-    const cancel = () => controller.abort(new EmbeddingError('cancelled', 'Embedding was cancelled.'))
-    signal?.addEventListener('abort', cancel, { once: true })
-    if (signal?.aborted) cancel()
-    const timer = setTimeout(() => controller.abort(new EmbeddingError('timeout', 'Embedding exceeded its time limit.')), timeoutMs)
-    let onAbort!: () => void
-    const cancelled = new Promise<never>((_, reject) => {
-      onAbort = () => reject(controller.signal.reason)
-      controller.signal.addEventListener('abort', onAbort, { once: true })
-      if (controller.signal.aborted) onAbort()
-    })
-    try {
-      controller.signal.throwIfAborted()
-      const result = await Promise.race([operation(controller.signal, timeoutMs), cancelled])
-      controller.signal.throwIfAborted()
+    return runEngineTask(this.tasks, engine, signal, timeoutMs, {
+      cancelled: () => new EmbeddingError('cancelled', 'Embedding was cancelled.'),
+      timeout: () => new EmbeddingError('timeout', 'Embedding exceeded its time limit.'),
+      wrap: error => error instanceof EmbeddingError ? error
+        : new EmbeddingError('engine-unavailable', 'The embedding engine request failed.', { cause: error }),
+    }, async active => {
+      const result = await operation(active, timeoutMs)
+      active.throwIfAborted()
       return result
-    } catch (error) {
-      if (error instanceof EmbeddingError) throw error
-      throw new EmbeddingError('engine-unavailable', 'The embedding engine request failed.', { cause: error })
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', cancel)
-      controller.signal.removeEventListener('abort', onAbort)
-      this.tasks.delete(controller)
-    }
+    })
   }
 
   private assertLive(): void {

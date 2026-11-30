@@ -6,7 +6,7 @@ import test from 'node:test'
 import { blankPdf } from '../../../fixtures/plain-pdf.ts'
 import { inspectFixturePdf } from '../../../fixtures/native-document.ts'
 import type { NewPdfAnnotation } from '../../../../src/shared/pdf-types.ts'
-import type { PdfAgent } from '../../../../src/contracts/rpc/pdf-dispatch.ts'
+import type { PdfAgent } from '../../../../src/contracts/rpc/index.ts'
 import type { DraftRecord } from '../../../../src/layers/document/working-copy/index.ts'
 import { createWorkspaces } from '../../../fixtures/working-copy-service.ts'
 

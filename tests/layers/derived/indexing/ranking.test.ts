@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cosineSimilarity, createBm25Index, hybridCandidates, rankVectors, reciprocalRankFusion, searchBm25, validateEmbeddingVector } from '../../../../src/layers/facade/search/retrieval/ranking.ts'
-import { createBm25IndexCooperatively, rankVectorsCooperatively, searchBm25Cooperatively } from '../../../../src/layers/facade/search/retrieval/ranking.ts'
+import { cosineSimilarity, hybridCandidates, reciprocalRankFusion, validateEmbeddingVector } from '../../../../src/layers/facade/search/retrieval/ranking.ts'
+import { createBm25Index, rankVectors, searchBm25 } from '../../../fixtures/retrieval-ranking-oracle.ts'
 
 test('BM25 uses corpus rarity, term frequency saturation and document length normalization', () => {
   const index = createBm25Index([
@@ -100,41 +100,4 @@ test('hybrid coverage policy handles duplicate leaders, empty branches and one a
   assert.deepEqual(hybridCandidates(lexical, [], 1).map(hit => hit.chunkId), ['exact'])
   assert.deepEqual(hybridCandidates(lexical, semantic, 0), [])
   assert.throws(() => hybridCandidates(lexical, semantic, -1), /limit/)
-})
-
-test('cooperative algorithms match synchronous results and allow an interactive turn', async () => {
-  const chunks = Array.from({ length: 200 }, (_, index) => ({ id: String(index), text: `PDF 中文原文 cat ${'cat '.repeat(index % 9)}` }))
-  let turns = 0
-  setImmediate(() => { turns++ })
-  const index = await createBm25IndexCooperatively(chunks)
-  assert.equal(turns, 1)
-  assert.deepEqual(index, createBm25Index(chunks))
-  const query = 'PDF 中文 原文 cat'
-  assert.deepEqual(await searchBm25Cooperatively(index, query), searchBm25(index, query))
-  const vectors = chunks.map((chunk, item) => ({ chunkId: chunk.id, vector: [item + 1, 1] }))
-  assert.deepEqual(await rankVectorsCooperatively([1, 2], vectors), rankVectors([1, 2], vectors))
-})
-
-test('cooperative building, scoring and vector ranking stop at cancellation checkpoints', async () => {
-  const chunks = Array.from({ length: 2000 }, (_, index) => ({ id: String(index), text: 'cat 中文 PDF search' }))
-  const index = createBm25Index(chunks)
-  const vectors = chunks.map(chunk => ({ chunkId: chunk.id, vector: [1, 2] }))
-  for (const operation of [
-    (signal: AbortSignal) => createBm25IndexCooperatively(chunks, signal),
-    (signal: AbortSignal) => searchBm25Cooperatively(index, 'cat 中文 PDF', 30, signal),
-    (signal: AbortSignal) => rankVectorsCooperatively([1, 2], vectors, 30, signal),
-  ]) {
-    const abort = new AbortController()
-    setImmediate(() => abort.abort(new Error('Interrupted by user')))
-    await assert.rejects(operation(abort.signal), /Interrupted by user/)
-  }
-})
-
-test('cooperative checkpoints can reject a changed source before returning ranking', async () => {
-  const chunks = Array.from({ length: 200 }, (_, index) => ({ id: String(index), text: 'original page text' }))
-  let current = true
-  setImmediate(() => { current = false })
-  await assert.rejects(createBm25IndexCooperatively(chunks, undefined, () => {
-    if (!current) throw new Error('Source changed')
-  }), /Source changed/)
 })

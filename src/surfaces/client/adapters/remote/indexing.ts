@@ -1,11 +1,41 @@
-import { responseSchema } from '../../../../contracts/rpc/index.js'
+import { responseSchema, rpcResponseSchema } from '../../../../contracts/rpc/index.js'
 import { pauseRemotePoll } from './request.js'
 import { z } from 'zod'
-import { PDF_INDEXING_METHOD, indexingSnapshotSchema, type indexingRequestSchema, type PdfDocumentIndexPolicy,
-  type PdfIndexingSnapshot } from '../../../../contracts/indexing.js'
+import {
+  EMBEDDING_TEST_METHOD, PDF_INDEXING_DIAGNOSTICS_METHOD, PDF_INDEXING_METHOD, RETRIEVAL_REBUILD_METHOD,
+  embeddingTestResultSchema, indexingDiagnosticsResultSchema, indexingSnapshotSchema, retrievalRebuildResultSchema,
+  type indexingRequestSchema, type PdfDocumentIndexPolicy, type PdfIndexingSnapshot,
+} from '../../../../contracts/indexing.js'
 import type { PdfConnection } from './pdf-api.js'
 import type { PdfIndexingClientSnapshot } from '../../viewer/index.js'
-import { PDF_INDEXING_DIAGNOSTICS_METHOD, indexingDiagnosticsResultSchema } from '../../../../contracts/indexing-diagnostics.js'
+
+const embeddingTestResponse = rpcResponseSchema(embeddingTestResultSchema)
+const retrievalRebuildResponse = rpcResponseSchema(retrievalRebuildResultSchema)
+
+export function createEmbeddingTestApi(connection: PdfConnection, lifetime: AbortSignal) {
+  return {
+    async test(signal?: AbortSignal) {
+      const active = signal ? AbortSignal.any([signal, lifetime]) : lifetime
+      const result = embeddingTestResponse.parse(await connection.rpc.call('/api', EMBEDDING_TEST_METHOD, {}, active))
+      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
+      return result.value
+    },
+  }
+}
+
+/** Settings action uses the authenticated connection, independently of any PDF view or Session. */
+export function createRetrievalIndexApi(connection: PdfConnection, lifetime: AbortSignal) {
+  return {
+    async rebuild(signal: AbortSignal): Promise<void> {
+      const active = AbortSignal.any([lifetime, signal])
+      active.throwIfAborted()
+      const raw = await connection.rpc.call('/api', RETRIEVAL_REBUILD_METHOD, {}, active)
+      active.throwIfAborted()
+      const result = retrievalRebuildResponse.parse(raw)
+      if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
+    },
+  }
+}
 interface SessionStore {
   value: PdfIndexingClientSnapshot; listeners: Set<() => void>; watch?: AbortController; sequence: number
 }

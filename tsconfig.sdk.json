@@ -1,13 +1,8 @@
 {
+  "extends": "./tsconfig.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "strict": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"],
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
     "declaration": true,
     "emitDeclarationOnly": true,
     "rewriteRelativeImportExtensions": true,
@@ -18,8 +13,8 @@
     "src/engines/ocr/sdk/index.ts",
     "src/engines/translation/sdk/index.ts",
     "src/engines/embedding/sdk/index.ts",
-    "src/plugins/public/ocr-host.ts",
-    "src/plugins/public/image-understanding-host.ts",
+    "src/plugins/ocr.ts",
+    "src/plugins/image-understanding.ts",
     "src/capabilities/index.ts",
     "src/engines/spi/index.ts"
   ]

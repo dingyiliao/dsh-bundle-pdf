@@ -218,7 +218,7 @@ jobs:
         env:
           DSH_PDF_REQUIRE_NATIVE_TESTS: '1'
           DSH_PDF_REQUIRE_NATIVE_EXTENSIONS: '1'
-          DSH_PDFIUM_ROOT: ${{ matrix.target == 'linux-arm64' && format('{0}/native/.deps/pdfium-patched', github.workspace) || format('{0}/native/.deps/pdfium-patched', github.workspace) }}
+          DSH_PDFIUM_ROOT: ${{ format('{0}/native/.deps/pdfium-patched', github.workspace) }}
       - name: Pack and verify platform native dependency
         run: node scripts/package-native.mjs ${{ matrix.target }}
       - name: Pack and verify universal plugin

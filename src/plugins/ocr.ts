@@ -5,8 +5,7 @@ import { createSessionLlmOcrBackend, type SessionOcrAttachmentStore, type Sessio
 import { registerOcrAgentTool } from '../surfaces/host/tools/ocr-tool.js'
 import { resolveSessionModel, SessionModelRouteError, type SessionModelRouteContext } from '../engines/spi/routing/index.js'
 import { HostOcrService } from '../engines/ocr/service/index.js'
-import { createLocalTextRecovery } from '../engines/ocr/backends/local-text-recovery.js'
-import { createLocalTesseractOcrBackend } from '../engines/ocr/backends/local-backend.js'
+import { createLocalTesseractOcrBackend, createLocalTextRecovery } from '../engines/ocr/backends/local-tesseract.js'
 import { pdfCapabilities } from '../capabilities/index.js'
 import { defaultSettings } from '../shared/contracts.js'
 

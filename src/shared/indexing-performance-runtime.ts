@@ -1,6 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { IndexPerformanceMetric } from './indexing-performance.js'
-export type { IndexPerformanceMetric } from './indexing-performance.js'
+
+/** Metadata-only timing event for derived-index work and its engine/native dependencies. */
+export interface IndexPerformanceMetric {
+  stage: string
+  durationMs: number
+  bytes?: number
+  records?: number
+  cacheHit?: boolean
+  requests?: number
+}
 
 type Observer = (metric: IndexPerformanceMetric) => void
 const scope = new AsyncLocalStorage<Observer>()

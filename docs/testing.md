@@ -16,7 +16,7 @@
 | `tests/native-*.test.ts` | PDFium 协议、渲染、文字及保存集成 | `npm test` |
 | `tests/browser/ocr-local-worker.test.ts` | 构建后的浏览器 OCR Worker 启动 | 项目覆盖率流程 |
 
-`tests/fixtures/`、`tests/expected/` 和 `native-fixture.ts` 提供共享测试数据；Viewer 的浏览器 fixture 位于 `tests/surfaces/client/viewer/fixtures/`。`tests/support/` 统一临时 DOM 环境的创建和恢复，各场景保留自己的 mock。`tests/browser-coverage.ts` 是采集辅助代码。`bench/` 衡量性能，运行方式见[基准指南](https://github.com/dingyiliao/dsh-bundle-pdf/blob/main/bench/README.md)。
+`tests/fixtures/`、`tests/expected/` 和 `native-fixture.ts` 提供共享测试数据；Viewer 的浏览器 fixture 位于 `tests/surfaces/client/viewer/fixtures/`。`tests/support/` 统一临时 DOM 环境的创建和恢复，各场景保留自己的 mock。`tests/browser-coverage.ts` 是采集辅助代码。`bench/` 衡量性能，运行方式见[基准指南](../bench/README.md)。
 
 ## 运行
 
@@ -29,11 +29,18 @@ node --import tsx --test tests/<path>.test.ts
 
 覆盖率的 Web 通道在每个交互失败后重试一次，以吸收 Chromium 布局/栅格时序抖动；普通 `npm run test:web` 不重试并直接报告第一次失败。
 
-浏览器测试需要相邻的 `deepseek-harness` 仓库及其已构建产物、Playwright Chromium 和本地 HTTP 监听权限。测试宿主版本须与被验证的 SDK 对齐，CI 的固定提交见[工作流](https://github.com/dingyiliao/dsh-bundle-pdf/blob/main/.github/workflows/native.yml)。原生测试需用[补丁版 PDFium SDK](https://github.com/dingyiliao/dsh-bundle-pdf/blob/main/native/pdfium/README.md) 构建助手。
+浏览器测试需要相邻的 `deepseek-harness` 仓库及其已构建产物、Playwright Chromium 和本地 HTTP 监听权限。测试宿主版本须与被验证的 SDK 对齐，CI 的固定提交见[工作流](../.github/workflows/native.yml)。原生测试需用[补丁版 PDFium SDK](../native/pdfium/README.md) 构建助手。
 
 使用非默认位置的 Chromium 时，将 `DSH_PDF_BROWSER_EXECUTABLE` 设为其可执行文件的绝对路径。
 
-项目覆盖率要求 Node 26.7+、Chromium、LLVM 工具链和[补丁版 PDFium SDK](https://github.com/dingyiliao/dsh-bundle-pdf/blob/main/native/pdfium/README.md)。将 `DSH_PDFIUM_ROOT` 指向补丁版 SDK，重新构建 `dist/native`，再用 `DSH_PDF_REQUIRE_NATIVE_EXTENSIONS=1` 运行覆盖率。采集期间保持源码和构建配置一致，报告写入命令打印的 `.test-output/` 目录。分母、合并方法及 100% 行覆盖率门槛见[覆盖率口径](../coverage.md)。
+## 项目覆盖率口径
+
+项目覆盖率要求 Node 26.7+、Chromium、LLVM 工具链和[补丁版 PDFium SDK](../native/pdfium/README.md)。将 `DSH_PDFIUM_ROOT` 指向补丁版 SDK，重新构建 `dist/native`，再用 `DSH_PDF_REQUIRE_NATIVE_EXTENSIONS=1` 运行 `npm run test:coverage:project`。采集期间保持源码和构建配置一致，报告写入 `.test-output/project-coverage-*/report.json`，同目录保留 Node、Browser、Native 的 LCOV 输入及原生 HTML 报告；无论通过或失败，结束时都会恢复常规 Client 构建产物。
+
+- **TypeScript / TSX 分母**：`src/` 下所有被 TypeScript 编译映射为实际 JavaScript 语句的源码行，排除无独立执行语义的单独右花括号及构建期静态解析的 `import` 声明（排除行会逐文件列入报告供审计）。注意 `src/` 下生产文件不得使用 `*-test.*`、`*_test.*` 或 `*.spec.*` 命名，以免被 Node 实验覆盖率收集器默认跳过。
+- **Browser 映射与跨端合并**：浏览器报告将 V8 字节区间经 DSH bundle sourcemap 映射回源码，并将未执行位置置零；Node 通道必须携带 `--enable-source-maps` 以对齐源码行号。当 V8 记录到函数调用但未记录函数声明头行号，且同文件无同名函数歧义时，合并器才采纳匹配的 LCOV 函数命中作为声明头证据。
+- **Native / C++ 分母**：取自 worker 及当前补丁版 SDK 编译单元的 LLVM 行汇总（链接进来的预编译 PDFium 库及补丁本身不在 LLVM 插桩范围内；缺失源码会直接报错 `uninstrumented`，不会静默计为 100%）。
+- **门禁边界**：这是 **100% 生产代码行覆盖率门禁**，不等同于 100% 分支、函数、交互、跨平台或行为覆盖率；单通道报告不能替代三端合并报告，需结合 LLVM 分支报告与 Web E2E 结果共同审阅。
 
 ## 跨边界验证
 
@@ -49,5 +56,5 @@ node --import tsx --test tests/<path>.test.ts
 验证系统安装的 Desktop 能否安装已发布的 PDF 插件时，指定插件的 npm 版本。应用默认取自 `/Applications/DeepSeek Harness.app`，也可以通过 `--app` 指定另一个已安装的应用：
 
 ```sh
-node scripts/smoke-dsh-compatibility.mjs --package @dylanl1/dsh-plugin-pdf@0.1.8
+node scripts/smoke-dsh-compatibility.mjs --package @dylanl1/dsh-plugin-pdf@0.1.11
 ```

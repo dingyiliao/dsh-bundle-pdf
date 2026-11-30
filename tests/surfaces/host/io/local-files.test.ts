@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import test from 'node:test'
 import { createLocalFiles, PdfFileError } from '../../../../src/surfaces/host/io/local-files.ts'
-import type { PdfAgent } from '../../../../src/contracts/rpc/pdf-dispatch.ts'
+import type { PdfAgent } from '../../../../src/contracts/rpc/index.ts'
 
 type Context = Parameters<typeof createLocalFiles>[0]
 type Options = NonNullable<Parameters<typeof createLocalFiles>[1]>

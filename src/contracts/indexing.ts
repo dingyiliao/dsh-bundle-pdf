@@ -1,8 +1,32 @@
 import { z } from 'zod'
 
 export const PDF_INDEXING_METHOD = 'pdf.indexing'
+export const EMBEDDING_TEST_METHOD = 'pdf.embedding.test'
+export const RETRIEVAL_REBUILD_METHOD = 'pdf.retrieval.rebuild'
+export const PDF_INDEXING_DIAGNOSTICS_METHOD = 'pdf.indexing.diagnostics'
+
 const sessionId = z.string().min(1).max(512)
 const documentId = z.string().min(1).max(512)
+
+export const embeddingTestResultSchema = z.object({
+  status: z.enum(['available', 'disabled', 'not-configured', 'unavailable']),
+}).strict()
+
+/** Profile-owned derived indexes; this operation never receives a document or file path. */
+export const retrievalRebuildRequestSchema = z.object({}).strict()
+export const retrievalRebuildResultSchema = z.object({ status: z.literal('invalidated') }).strict()
+
+export const indexingDiagnosticsRequestSchema = z.object({
+  action: z.enum(['report', 'open']),
+  sessionId, documentId,
+  occurrence: z.number().int().positive(),
+}).strict()
+/** The report is a copyable JSON document; log contents are never sent to the model. */
+export const indexingDiagnosticsResultSchema = z.object({
+  directory: z.string().min(1).max(4096), report: z.string().min(1).max(256 * 1024), canOpen: z.boolean(),
+}).strict()
+export type PdfIndexingDiagnostics = z.infer<typeof indexingDiagnosticsResultSchema>
+
 /** Documents choose content sources; engine selection belongs to global settings. */
 export const documentIndexPolicySchema = z.object({
   indexScanPages: z.boolean(), indexImageDescriptions: z.boolean(),

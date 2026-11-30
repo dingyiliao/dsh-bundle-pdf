@@ -1,4 +1,4 @@
-import { EngineDirectory, validateEngineConfiguration } from '../../spi/index.js'
+import { EngineDirectory, runEngineTask, validateEngineConfiguration } from '../../spi/index.js'
 import { interpretationSchema } from './schema.js'
 import {
   TranslationError, type TranslationAvailability, type TranslationEngine,
@@ -128,28 +128,19 @@ export class TranslationRegistry {
     const maximum = Math.min(this.limits.maxInputCharacters, engine.descriptor.maxInputCharacters ?? Infinity)
     if (request.text.length > maximum) throw new TranslationError('limit-exceeded', 'The selected text exceeds the translation input limit.')
 
-    const controller = new AbortController()
-    this.tasks.set(controller, engine)
-    const cancel = () => controller.abort(request.signal?.reason instanceof TranslationError
-      ? request.signal.reason : new TranslationError('cancelled', 'Translation was cancelled.'))
-    request.signal?.addEventListener('abort', cancel, { once: true })
-    if (request.signal?.aborted) cancel()
     const timeoutMs = Math.min(request.timeoutMs ?? this.limits.timeoutMs, this.limits.timeoutMs)
-    const timer = setTimeout(() => controller.abort(new TranslationError('timeout', 'Translation exceeded its time limit.')), timeoutMs)
-    let abortListener: (() => void) | undefined
-    const cancellation = new Promise<never>((_, reject) => {
-      abortListener = () => reject(controller.signal.reason)
-      controller.signal.addEventListener('abort', abortListener, { once: true })
-      if (controller.signal.aborted) abortListener()
-    })
-    const run = async (): Promise<TranslationResult> => {
-      controller.signal.throwIfAborted()
+    return runEngineTask(this.tasks, engine, request.signal, timeoutMs, {
+      cancelled: reason => reason instanceof TranslationError ? reason : new TranslationError('cancelled', 'Translation was cancelled.'),
+      timeout: () => new TranslationError('timeout', 'Translation exceeded its time limit.'),
+      wrap: error => error instanceof TranslationError ? error
+        : new TranslationError('translation-failed', 'The selected text could not be translated.', { cause: error }),
+    }, async signal => {
       const output = await engine.translate({
         text: request.text, sourceLanguage: request.sourceLanguage, targetLanguage: request.targetLanguage,
-        signal: controller.signal, timeoutMs, maxOutputCharacters: this.limits.maxOutputCharacters,
+        signal, timeoutMs, maxOutputCharacters: this.limits.maxOutputCharacters,
         ...(request.context ? { context: structuredClone(request.context) } : {}),
       }, structuredClone(instance.config))
-      controller.signal.throwIfAborted()
+      signal.throwIfAborted()
       if (!output || typeof output.text !== 'string' || !output.text.trim()
           || (output.status !== 'complete' && output.status !== 'partial')
           || !Array.isArray(output.warnings) || output.warnings.length > 20
@@ -182,18 +173,7 @@ export class TranslationRegistry {
         source: { engineId: descriptor.id, engineVersion: descriptor.version,
           instanceId: instance.id, configurationRevision: instance.configurationRevision },
       }
-    }
-    try {
-      return await Promise.race([run(), cancellation])
-    } catch (error) {
-      if (error instanceof TranslationError) throw error
-      throw new TranslationError('translation-failed', 'The selected text could not be translated.', { cause: error })
-    } finally {
-      clearTimeout(timer)
-      request.signal?.removeEventListener('abort', cancel)
-      if (abortListener) controller.signal.removeEventListener('abort', abortListener)
-      this.tasks.delete(controller)
-    }
+    })
   }
 
   dispose(): void {

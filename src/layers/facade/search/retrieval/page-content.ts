@@ -1,7 +1,7 @@
 import { measureIndexOperation } from '../../../../shared/indexing-performance-runtime.js'
 import { createHash } from 'node:crypto'
 import { appendPageRepresentation, buildNativePageContent, createPageRepresentation, parsePageContent, fatalContentError,
-  ocrPageContentSpans, pageContentCacheIdentity, PageRepresentationSchema, PAGE_CONTENT_VERSION,
+  ocrPageContentSpans, pageContentCacheIdentity, pageContentDigest, PageRepresentationSchema, PAGE_CONTENT_VERSION,
   NATIVE_PAGE_CONTENT_EXTRACTION_VERSION, type PageContent } from '../../../document/content/index.js'
 import type { HostOcrService } from '../../../../engines/ocr/service/index.js'
 import type { HostImageUnderstandingService } from '../../../../engines/image/service/index.js'
@@ -9,7 +9,7 @@ import { canonicalEngineJson, engineBinding, type EngineBinding, type EngineCach
 import type { WorkingCopyReadPort } from '../../../document/working-copy/index.js'
 import type { AgentPageReadPort, IndexingDiagnosticActivity } from '../../../derived/content/ports.js'
 import type { createPdfService } from '../../../../capabilities/pdfium/index.js'
-import type { RetrievalCache } from '../../../derived/indexing/index.js'
+import type { RetrievalCache, RetrievalPage, RetrievalPageUnit } from '../../../derived/indexing/index.js'
 import { defaultSettings, type PdfSettings } from '../../../../shared/contracts.js'
 
 const PIPELINE_VERSION = 'page-content-v3-shared-vision-clean-1024-description-v1'
@@ -409,4 +409,19 @@ export function pageContentDigestBytes(bytes: Uint8Array): string {
   return digest
 }
 
-export { projectPageContent } from './page-content-projection.js'
+/** Indexing is a projection of representations, not a second editable document. */
+export function projectPageContent(content: PageContent): RetrievalPage {
+  const units: RetrievalPageUnit[] = content.blocks.flatMap(block => block.representations.filter(rep => rep.text.trim()).map(rep => ({
+    id: rep.id, blockId: block.id, kind: rep.kind, text: rep.text, digest: rep.digest,
+    ...(rep.kind === 'native-text' && block.nativeRange ? { nativeRange: block.nativeRange,
+      paragraphBreaks: content.nativeText.paragraphBreaks.filter(offset => offset > block.nativeRange!.startUtf16
+        && offset < block.nativeRange!.endUtf16).map(offset => offset - block.nativeRange!.startUtf16) } : {}),
+    ...(block.rectPdf ? { rectPdf: block.rectPdf } : {}), ...(rep.spans ? { spans: rep.spans } : {}),
+    producer: rep.producer, ...(rep.inputDigest ? { inputDigest: rep.inputDigest } : {}),
+  })))
+  return { text: content.nativeText.text, source: 'pdf-text', paragraphBreaks: content.nativeText.paragraphBreaks, units,
+    ...(content.failure ? { failure: content.failure } : {}),
+    contentIdentity: pageContentDigest(JSON.stringify(units.map(unit => [unit.id, unit.digest]))),
+    warnings: [...content.warnings, ...content.blocks.flatMap(block => block.representations.flatMap(rep => rep.warnings))]
+      .filter((value, index, all) => all.indexOf(value) === index).slice(0, 20) }
+}

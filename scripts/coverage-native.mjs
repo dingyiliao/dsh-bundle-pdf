@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, open, readFile, readdir, stat, writeFile } fr
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { classicPdf } from '../tests/fixtures/plain-pdf.ts'
-import { nativeWorkerSources } from './native-coverage-sources.mjs'
+import { nativeWorkerSources } from './report-project-coverage.mjs'
 
 // Measure our C++ worker, not the prebuilt third-party PDFium library. Build
 // outside dist/native so a coverage run never replaces the packaged helper.

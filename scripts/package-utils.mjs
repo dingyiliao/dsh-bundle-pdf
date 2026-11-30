@@ -8,6 +8,31 @@ export const targets = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 export const packageStem = name => name.replace(/^@/, '').replaceAll('/', '-')
 export const nativePackageName = (name, target) => `${name}-native-${target}`
+export const nativeBinaryNames = os => ({
+  executable: `dsh-pdf-native${os === 'win32' ? '.exe' : ''}`,
+  library: os === 'win32' ? 'pdfium.dll' : os === 'darwin' ? 'libpdfium.dylib' : 'libpdfium.so',
+})
+export const isForbiddenMainSourcePath = path => !path.endsWith('.d.ts') && !path.startsWith('examples/')
+  && /\.(?:tsx?|cpp|cc|h|hpp)$/.test(path)
+  || path.endsWith('.map')
+  || /(?:^|\/)(?:credentials?|secrets?|tokens?)\.(?:json|txt)$/.test(path)
+  || /\.(?:pem|key)$/.test(path)
+
+export function missingExportTarget(files, exportsMap, requiredRelative = []) {
+  const publicTargets = Object.values(exportsMap ?? {}).flatMap(value => typeof value === 'string' ? [value]
+    : value && typeof value === 'object' ? Object.values(value) : [])
+  if (!publicTargets.length) throw new Error('The main package must expose its public entries')
+  for (const target of [...publicTargets, ...requiredRelative]) {
+    if (typeof target !== 'string' || !target.startsWith('./')) throw new Error('Public exports must be package-relative files')
+    const path = target.slice(2)
+    if (path === 'package.json') continue
+    if (path.includes('*')) {
+      const [start, end] = path.split('*')
+      if (!files.some(file => file.startsWith(start) && file.endsWith(end))) return target
+    } else if (!files.includes(path)) return target
+  }
+  return undefined
+}
 
 /** Native dependencies belong to the published package, not the source-build bootstrap. */
 export function releasePackage(pkg) {
@@ -105,9 +130,13 @@ export async function packVerified(root, metadata, prepare, suffix) {
         cwd: stage, maxBuffer: 16 * 1024 * 1024,
         env: { ...process.env, npm_config_cache: join(temporary, 'cache'), npm_config_update_notifier: 'false' },
       }).toString('utf8'))
-    if (!Array.isArray(packed) || packed.length !== 1 || typeof packed[0].filename !== 'string'
-        || packed[0].filename.includes('/') || packed[0].filename.includes('\\')) throw new Error('npm pack returned an invalid archive')
-    const archive = join(temporary, packed[0].filename)
+    const entries = Array.isArray(packed) ? packed
+      : packed && typeof packed === 'object' ? Object.values(packed) : []
+    if (entries.length !== 1 || typeof entries[0]?.filename !== 'string'
+        || entries[0].filename.includes('/') || entries[0].filename.includes('\\')) {
+      throw new Error('npm pack returned an invalid archive')
+    }
+    const archive = join(temporary, entries[0].filename)
     const contents = archiveContents(archive)
     if (contents.length !== expected.length || new Set(contents).size !== contents.length
         || contents.some(path => !expected.includes(path.replace(/^package\//, '')) || !path.startsWith('package/'))) {
@@ -126,8 +155,6 @@ export async function packVerified(root, metadata, prepare, suffix) {
           && !((await lstat(join(unpacked, path))).mode & 0o111)) throw new Error(`npm archive lost executable permissions: ${path}`)
     }
     const destination = join(output, `${packageStem(metadata.name)}-${metadata.version}-${suffix}.tgz`)
-    // Windows runners keep TEMP on C: and the checkout on D:. Copying also
-    // supports that layout; the temporary archive is removed by finally below.
     await copyFile(archive, destination)
     console.log(`Verified publishable npm package: ${relative(root, destination)}`)
     return destination

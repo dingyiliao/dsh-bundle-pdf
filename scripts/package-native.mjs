@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { copyTree, filesIn, nativePackageName, packVerified, readPackage, sha256, targets } from './package-utils.mjs'
+import { copyTree, filesIn, nativeBinaryNames, nativePackageName, packVerified, readPackage, sha256, targets } from './package-utils.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const target = process.argv[2]
@@ -12,9 +12,7 @@ const pkg = await readPackage(root)
 const lock = JSON.parse(await readFile(join(root, 'native/dependencies.json'), 'utf8'))
 const native = join(root, 'dist/native')
 const manifest = JSON.parse(await readFile(join(native, 'manifest.json'), 'utf8'))
-const executable = `dsh-pdf-native${process.platform === 'win32' ? '.exe' : ''}`
-const library = process.platform === 'win32' ? 'pdfium.dll'
-  : process.platform === 'darwin' ? 'libpdfium.dylib' : 'libpdfium.so'
+const { executable, library } = nativeBinaryNames(process.platform)
 if (manifest.protocolVersion !== 2 || manifest.platform !== target
     || manifest.pdfiumVersion !== lock.pdfium.version || manifest.pdfiumSourceRevision !== lock.pdfium.sourceRevision) {
   throw new Error(`Native manifest does not match pinned dependencies for ${target}`)

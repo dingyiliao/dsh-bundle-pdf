@@ -1,5 +1,5 @@
 import type { PdfDocumentIndexPolicy, PdfIndexingSnapshot } from '../../../../contracts/indexing.js'
-import type { PdfIndexingDiagnostics } from '../../../../contracts/indexing-diagnostics.js'
+import type { PdfIndexingDiagnostics } from '../../../../contracts/indexing.js'
 
 /** Session-scoped Host progress, mirrored without giving the Viewer a second task owner. */
 export type PdfIndexingClientSnapshot = Omit<PdfIndexingSnapshot, 'revision'> & {

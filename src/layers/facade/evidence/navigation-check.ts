@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { joinPageText } from '../../../shared/page-text.js'
+import { joinPageText, splitsScalar } from '../../../shared/page-text.js'
 import type { WorkingCopyReadPort } from '../../document/working-copy/index.js'
-import { readEvidencePageText, type AgentPageReadPort } from './agent-page-read.js'
+import type { AgentPageReadPort } from './agent-page-read.js'
 import { evidenceSha256 } from './provenance.js'
 import { assertFreshSource, type FreshSourceRead } from './source-freshness.js'
 import type { EvidenceReferenceStore } from './reference-store.js'
@@ -53,7 +53,7 @@ export async function revalidateEvidenceNavigation(workspaces: WorkingCopyReadPo
   if (request.extraction === 'local-ocr') {
     return stale('Historical local OCR cards are no longer supported; read the current page again')
   }
-  const read = await readEvidencePageText(pages, sessionId, documentId, page, signal)
+  const read = await pages.readPageText(sessionId, documentId, page, signal)
   signal.throwIfAborted()
   const after = workspaces.readSnapshot(sessionId, documentId)
   const sameSnapshot = (candidate: typeof before) => !candidate.conflict && candidate.id === before.id
@@ -73,9 +73,7 @@ export async function revalidateEvidenceNavigation(workspaces: WorkingCopyReadPo
     || text.slice(request.startUtf16, request.endUtf16) !== request.excerpt) {
     return stale('Referenced page text changed; locate the quote again')
   }
-  const splitsScalar = (offset: number) => text.charCodeAt(offset - 1) >= 0xd800
-    && text.charCodeAt(offset - 1) <= 0xdbff && text.charCodeAt(offset) >= 0xdc00 && text.charCodeAt(offset) <= 0xdfff
-  if (splitsScalar(request.startUtf16) || splitsScalar(request.endUtf16)) {
+  if (splitsScalar(text, request.startUtf16) || splitsScalar(text, request.endUtf16)) {
     return stale('A referenced excerpt must span whole Unicode characters')
   }
   // The requested representation was verified against Host extraction above.

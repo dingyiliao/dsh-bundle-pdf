@@ -28,3 +28,9 @@ export function joinPositionedText(items: readonly PositionedTextItem[], starts?
 export function joinPageText(items: readonly PositionedTextItem[]): string {
   return joinPositionedText(items)
 }
+
+/** True when a UTF-16 offset splits a surrogate pair. */
+export function splitsScalar(text: string, offset: number): boolean {
+  const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset)
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+}

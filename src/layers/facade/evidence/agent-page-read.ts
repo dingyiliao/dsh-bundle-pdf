@@ -9,20 +9,9 @@ export type { AgentPageReadPort } from '../../derived/content/index.js'
 import { findExactInPage, findNormalizedInPage } from '../search/sessions/index.js'
 import { windowPageText } from './text-window.js'
 import { evidenceSha256 } from './provenance.js'
-import { assertToolCursorIdentity, decodeToolCursor, encodeToolCursor } from './tool-cursor.js'
+import { assertToolCursorIdentity, decodeJsonCursor, decodeToolCursor, encodeJsonCursor, encodeToolCursor } from './tool-cursor.js'
 import { rememberTextEvidence } from './text-evidence.js'
 import type { EvidenceReferenceStore, PdfTextEvidence } from './reference-store.js'
-
-/** Revalidate the attested native representation; historical local-OCR refs fail closed. */
-export async function readEvidencePageText(pages: AgentPageReadPort, sessionId: string, documentId: string,
-  page: number, signal: AbortSignal, extraction?: 'local-ocr') {
-  signal.throwIfAborted()
-  if (extraction === 'local-ocr') {
-    throw Object.assign(new Error(`Page ${page} no longer provides the saved local OCR representation; read the page again for current evidence`),
-      { code: 'pdf/text-representation-unavailable' })
-  }
-  return pages.readPageText(sessionId, documentId, page, signal)
-}
 
 const MAX_SEARCH_OUTPUT_CHARS = 64_000
 
@@ -161,18 +150,11 @@ const cursorSchema = z.object({ documentId: z.string().min(1).max(512),
 const MAX_OUTPUT_CHARS = 30_000
 
 function makeCursor(value: z.infer<typeof cursorSchema>): string {
-  return Buffer.from(JSON.stringify(value)).toString('base64url')
+  return encodeJsonCursor(value)
 }
 
 function parseCursor(value: string): z.infer<typeof cursorSchema> {
-  try {
-    const decoded = Buffer.from(value, 'base64url')
-    if (decoded.toString('base64url') !== value) throw new Error('Non-canonical cursor')
-    return cursorSchema.parse(JSON.parse(decoded.toString('utf8')) as unknown)
-  } catch {
-    throw Object.assign(new Error('Invalid annotation cursor; restart from the first page of results'),
-      { code: 'pdf/invalid-window' })
-  }
+  return decodeJsonCursor(value, cursorSchema, 'Invalid annotation cursor; restart from the first page of results')
 }
 
 function boundedField(value: string, maxChars: number): { text: string; truncated: boolean } {

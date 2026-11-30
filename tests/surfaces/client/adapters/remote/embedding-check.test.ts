@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { EMBEDDING_TEST_METHOD } from '../../../../../src/contracts/embedding-check.ts'
-import { createEmbeddingTestApi } from '../../../../../src/surfaces/client/adapters/remote/embedding-check.ts'
+import { EMBEDDING_TEST_METHOD } from '../../../../../src/contracts/indexing.ts'
+import { createEmbeddingTestApi } from '../../../../../src/surfaces/client/adapters/remote/indexing.ts'
 
 test('embedding server check calls the stateless RPC method with optional caller signal and validates responses', async () => {
   const requests: unknown[][] = []

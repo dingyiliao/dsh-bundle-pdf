@@ -1,9 +1,22 @@
-import { Worker } from 'node:worker_threads'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { normalizeTesseractOutput, type OcrOutput } from '../sdk/index.js'
+import { Worker } from 'node:worker_threads'
+import { engineCacheIdentity } from '../../spi/index.js'
 import type { OcrProducerIdentity } from '../../../layers/derived/content/index.js'
-import { BUNDLED_LOCAL_OCR_PRODUCER } from './local-identity.js'
+import type { HostOcrBackend } from '../service/index.js'
+import { normalizeTesseractOutput, OcrError, type OcrOutput } from '../sdk/index.js'
+
+// Both Host entrances use the same pinned dispatcher, OEM 1, eng+chi_sim,
+// empty initialize/recognize options, and normalizeTesseractOutput contract.
+export const LOCAL_OCR_VERSION = 'tesseract.js/7.0.0;eng/1.0.0;chi_sim/1.0.0'
+export const LOCAL_OCR_ATTESTATION = 'bundled-tesseract-7.0.0-eng-chi_sim-1.0.0-v1'
+export const BUNDLED_LOCAL_OCR_PRODUCER: Readonly<OcrProducerIdentity> = Object.freeze({
+  id: 'local-tesseract', version: LOCAL_OCR_VERSION, reusable: true,
+  fingerprint: engineCacheIdentity({ id: 'local-tesseract', name: 'Local Tesseract OCR', version: LOCAL_OCR_VERSION,
+    execution: 'local', capabilities: ['ocr-text'] }, {}, '', '', LOCAL_OCR_ATTESTATION,
+  canonical => createHash('sha256').update(canonical).digest('hex')).fingerprint,
+})
 
 export interface TextRecovery {
   /** Only attested assets/configuration may share persistent recognition results. */
@@ -76,6 +89,34 @@ export function createLocalTextRecovery(assetRoot?: string): TextRecovery {
       closed = true
       for (const controller of active) controller.abort(new Error('PDF text recovery is unloading'))
       await Promise.allSettled([...threads])
+    },
+  }
+}
+
+/** The owner disposes the shared local worker adapter after unregistering this backend. */
+export function createLocalTesseractOcrBackend(recovery: TextRecovery): HostOcrBackend {
+  return {
+    descriptor: { id: 'local-tesseract', name: 'Local Tesseract OCR', version: LOCAL_OCR_VERSION,
+      execution: 'local', capabilities: ['ocr-text'], languages: ['auto', 'en', 'eng', 'zh', 'chi_sim'], geometry: ['block', 'line', 'word'], confidence: true },
+    async availability(_sessionId, signal) { signal.throwIfAborted(); return { status: 'available' } },
+    async cacheIdentity(_sessionId, signal) {
+      signal.throwIfAborted()
+      const producer = recovery.producer
+      return producer?.reusable && producer.id === BUNDLED_LOCAL_OCR_PRODUCER.id
+        && producer.version === BUNDLED_LOCAL_OCR_PRODUCER.version
+        && producer.fingerprint === BUNDLED_LOCAL_OCR_PRODUCER.fingerprint ? LOCAL_OCR_ATTESTATION
+        : { identity: recovery.producer?.fingerprint ?? 'unattested-text-recovery', reusable: false }
+    },
+    async recognize(request) {
+      const signal = request.signal ?? new AbortController().signal
+      signal.throwIfAborted()
+      if (request.mediaType !== 'image/png') throw new OcrError('invalid-request', 'Local Tesseract OCR requires a PNG image.')
+      if (request.languages.some(language => !['auto', 'en', 'eng', 'zh', 'chi_sim'].includes(language))) {
+        throw new OcrError('not-configured', 'Local Tesseract OCR includes English and Simplified Chinese only.')
+      }
+      const bytes = request.image instanceof Uint8Array ? request.image : new Uint8Array(await request.image.arrayBuffer())
+      signal.throwIfAborted()
+      return recovery.recognize(bytes, request.width, request.height, signal)
     },
   }
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import type { PdfAgent } from '../src/contracts/rpc/pdf-dispatch.ts'
+import type { PdfAgent } from '../src/contracts/rpc/index.ts'
 import { draftSchema, type DraftRecord } from '../src/layers/document/working-copy/index.ts'
 import { createWorkspaces } from './fixtures/working-copy-service.ts'
 

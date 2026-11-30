@@ -3,7 +3,7 @@ import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import {
   TranslationError, interpretationSchema, type TranslationEngine, type TranslationEngineRequest, type TranslationOutput,
 } from '../sdk/index.js'
-import type { SessionModelRoute } from '../../spi/routing/index.js'
+import { consumeDshTextStream, waitForAbort, type DshStreamChunk, type SessionModelRoute } from '../../spi/routing/index.js'
 
 /** Structural view of the public DSH LlmRuntime; no runtime adapter dependency. */
 export interface DshTranslationLlm {
@@ -18,14 +18,7 @@ export interface DshTranslationGenerateOptions extends Omit<SessionModelRoute, '
   signal: AbortSignal
 }
 
-export interface DshTranslationChunk {
-  type: string
-  index?: number
-  text?: string
-  blockType?: string
-  block?: { type: string; text?: string }
-  reason?: { kind: string; failure?: { code: string; message: string } }
-}
+export type DshTranslationChunk = DshStreamChunk
 
 export interface DshModelTranslationOptions {
   llm: DshTranslationLlm | undefined
@@ -109,24 +102,6 @@ function parseResponse(raw: string): TranslationOutput {
   return { text: lines.join('\n'), status: 'complete', warnings: [], detail, ...meta }
 }
 
-function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      signal.removeEventListener('abort', abort)
-      reject(signal.reason)
-    }
-    signal.addEventListener('abort', abort, { once: true })
-    promise.then(value => {
-      signal.removeEventListener('abort', abort)
-      resolve(value)
-    }, error => {
-      signal.removeEventListener('abort', abort)
-      reject(error)
-    })
-    if (signal.aborted) abort()
-  })
-}
-
 /** Reuse the configured DSH adapter and credentials for a request containing only selected text. */
 export function createDshModelTranslationEngine(options: DshModelTranslationOptions): TranslationEngine {
   if (!Number.isSafeInteger(options.maxOutputTokens) || options.maxOutputTokens <= 0) {
@@ -147,15 +122,12 @@ export function createDshModelTranslationEngine(options: DshModelTranslationOpti
       request.signal.addEventListener('abort', cancel, { once: true })
       if (request.signal.aborted) cancel()
       const timer = setTimeout(() => controller.abort(new TranslationError('timeout', 'Translation exceeded its time limit.')), request.timeoutMs)
-      let iterator: AsyncIterator<DshTranslationChunk> | undefined
       try {
-        const route = await waitFor(Promise.resolve(options.resolveContext(request.context.sessionId, controller.signal)), controller.signal)
+        const route = await waitForAbort(Promise.resolve(options.resolveContext(request.context.sessionId, controller.signal)), controller.signal)
         controller.signal.throwIfAborted()
         if (!route.provider?.trim() || !route.model?.trim()) {
           throw new TranslationError('not-configured', 'Choose a model for this session before translating.')
         }
-        // Request-only user input has no durable id/source and is never appended
-        // to Session. Keep its immutable text alive until this stream settles.
         const messages: DshTranslationGenerateOptions['messages'] = [{ role: 'user', content: [{
           type: 'text', text: JSON.stringify({ source_language: request.sourceLanguage ?? 'auto',
             target_language: request.targetLanguage, text: request.text,
@@ -166,21 +138,16 @@ export function createDshModelTranslationEngine(options: DshModelTranslationOpti
         }] }]
         const generate: DshTranslationGenerateOptions = {
           provider: route.provider, model: route.model,
-          // The route supplies a current-session ID; the runtime validates
-          // that branded ID against the selected adapter's supported efforts.
           ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort as ReasoningEffortId }),
           system: instructions, messages, maxTokens: options.maxOutputTokens, signal: controller.signal,
         }
-        iterator = options.llm.stream(generate)[Symbol.asyncIterator]()
+        const iterator = options.llm.stream(generate)[Symbol.asyncIterator]()
         const response = await consumeTranslation(iterator, request, controller.signal)
         if (response.status === 'partial') {
           throw new TranslationError('incomplete-model-output',
             'The model response ended before the translation was complete. Retry the translation.')
         }
-        const output = parseResponse(response.text)
-        // consumeTranslation already bounds the raw JSON. The parsed sentence is
-        // a substring; lexical formatting removes JSON keys and adds less text.
-        return output
+        return parseResponse(response.text)
       } catch (error) {
         if (controller.signal.aborted) throw controller.signal.reason
         if (error instanceof TranslationError) throw error
@@ -188,12 +155,7 @@ export function createDshModelTranslationEngine(options: DshModelTranslationOpti
       } finally {
         clearTimeout(timer)
         request.signal.removeEventListener('abort', cancel)
-        // Stop provider I/O even when a consumer stops after a terminal chunk or
-        // reaches its output limit. An uncooperative iterator cannot hold the UI.
         if (!controller.signal.aborted) controller.abort(new TranslationError('cancelled', 'The translation request closed.'))
-        if (iterator?.return) {
-          try { void Promise.resolve(iterator.return()).catch(() => undefined) } catch (_error) { /* Cleanup cannot replace the settled result. */ }
-        }
       }
     },
   }
@@ -202,57 +164,30 @@ export function createDshModelTranslationEngine(options: DshModelTranslationOpti
 async function consumeTranslation(
   iterator: AsyncIterator<DshTranslationChunk>, request: TranslationEngineRequest, signal: AbortSignal,
 ): Promise<TranslationOutput> {
-  const blocks = new Map<number, string>()
-  let size = 0
-  const setBlock = (index: number | undefined, text: string, append: boolean) => {
-    if (!Number.isSafeInteger(index) || index! < 0 || index! > 1_000_000) {
-      throw new TranslationError('invalid-model-output', 'The model returned an invalid text block index.')
+  const { text, reason } = await consumeDshTextStream(iterator, signal, request.maxOutputCharacters, {
+    invalidBlock: () => new TranslationError('invalid-model-output', 'The model returned an invalid text block index.'),
+    tooManyBlocks: () => new TranslationError('limit-exceeded', 'The model returned too many text blocks.'),
+    limitExceeded: () => new TranslationError('limit-exceeded', 'The translation exceeds the output limit.'),
+    incomplete: () => new TranslationError('incomplete-model-output', 'The model stream ended without a completion status.'),
+    toolCall: () => new TranslationError('invalid-model-output', 'The translation model requested a tool instead of returning text.'),
+    invalidDelta: () => new TranslationError('invalid-model-output', 'The model returned an invalid text delta.'),
+    invalidBlockText: () => new TranslationError('invalid-model-output', 'The model returned an invalid text block.'),
+  })
+  if (reason?.kind === 'aborted') throw new TranslationError('cancelled', 'The model translation was cancelled.')
+  if (reason?.kind === 'error') {
+    const code = reason.failure?.code
+    if (code === 'AUTH' || code === 'MISSING_CREDENTIAL' || code === 'INVALID_CREDENTIAL') {
+      throw new TranslationError('authentication-failed', 'The configured model credentials are unavailable or invalid.')
     }
-    if (!blocks.has(index!) && blocks.size >= 128) throw new TranslationError('limit-exceeded', 'The model returned too many text blocks.')
-    const old = blocks.get(index!) ?? ''
-    const nextSize = size - old.length + (append ? old.length : 0) + text.length
-    if (nextSize > request.maxOutputCharacters) {
-      throw new TranslationError('limit-exceeded', 'The translation exceeds the output limit.')
+    if (code === 'NO_ADAPTER') throw new TranslationError('engine-unavailable', 'The selected model provider is unavailable.')
+    if (code === 'RATE_LIMIT' || code === 'QUOTA' || code === 'ACCOUNT_QUOTA' || code === 'CONTEXT_WINDOW_EXCEEDED') {
+      throw new TranslationError('limit-exceeded', 'The selected model reached a request or usage limit.')
     }
-    blocks.set(index!, append ? old + text : text)
-    size = nextSize
+    throw new TranslationError('translation-failed', 'The selected model could not complete the translation.')
   }
-  while (true) {
-    signal.throwIfAborted()
-    const item = await waitFor(iterator.next(), signal)
-    signal.throwIfAborted()
-    if (item.done) throw new TranslationError('incomplete-model-output', 'The model stream ended without a completion status.')
-    const chunk = item.value
-    if (chunk.type === 'tool-call-delta' || chunk.blockType === 'tool-call' || chunk.block?.type === 'tool-call') {
-      throw new TranslationError('invalid-model-output', 'The translation model requested a tool instead of returning text.')
-    }
-    if (chunk.type === 'text-delta') {
-      if (typeof chunk.text !== 'string') throw new TranslationError('invalid-model-output', 'The model returned an invalid text delta.')
-      setBlock(chunk.index, chunk.text, true)
-    } else if (chunk.type === 'block-end' && chunk.block?.type === 'text') {
-      if (typeof chunk.block.text !== 'string') throw new TranslationError('invalid-model-output', 'The model returned an invalid text block.')
-      // block-end is the assembled block, not an additional delta.
-      setBlock(chunk.index, chunk.block.text, false)
-    } else if (chunk.type === 'finish') {
-      const reason = chunk.reason
-      if (reason?.kind === 'aborted') throw new TranslationError('cancelled', 'The model translation was cancelled.')
-      if (reason?.kind === 'error') {
-        const code = reason.failure?.code
-        if (code === 'AUTH' || code === 'MISSING_CREDENTIAL' || code === 'INVALID_CREDENTIAL') {
-          throw new TranslationError('authentication-failed', 'The configured model credentials are unavailable or invalid.')
-        }
-        if (code === 'NO_ADAPTER') throw new TranslationError('engine-unavailable', 'The selected model provider is unavailable.')
-        if (code === 'RATE_LIMIT' || code === 'QUOTA' || code === 'ACCOUNT_QUOTA' || code === 'CONTEXT_WINDOW_EXCEEDED') {
-          throw new TranslationError('limit-exceeded', 'The selected model reached a request or usage limit.')
-        }
-        throw new TranslationError('translation-failed', 'The selected model could not complete the translation.')
-      }
-      if (reason?.kind !== 'stop' && reason?.kind !== 'max-tokens') {
-        throw new TranslationError('translation-failed', 'The translation model returned an unsupported completion status.')
-      }
-      const text = [...blocks].sort(([left], [right]) => left - right).map(([, value]) => value).join('')
-      if (!text.trim()) throw new TranslationError('empty-model-output', 'The translation model returned no text.')
-      return { text, status: reason.kind === 'stop' ? 'complete' : 'partial', warnings: reason.kind === 'stop' ? [] : ['max-tokens'] }
-    }
+  if (reason?.kind !== 'stop' && reason?.kind !== 'max-tokens') {
+    throw new TranslationError('translation-failed', 'The translation model returned an unsupported completion status.')
   }
+  if (!text.trim()) throw new TranslationError('empty-model-output', 'The translation model returned no text.')
+  return { text, status: reason.kind === 'stop' ? 'complete' : 'partial', warnings: reason.kind === 'stop' ? [] : ['max-tokens'] }
 }

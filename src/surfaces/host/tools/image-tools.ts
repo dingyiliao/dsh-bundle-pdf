@@ -8,7 +8,7 @@ import type { HostWorkspaceSnapshot, createWorkingCopyService, WorkingCopyFilePo
 import type { StagedImageHooks } from '../../../engines/ocr/service/index.js'
 import type { PdfDocumentToolContext } from './document-tools.js'
 import { createPdfEngineRouting } from '../../../engines/spi/routing/index.js'
-import { freshSourceReader } from '../../../layers/facade/evidence/fresh-source.js'
+import { freshSourceReader } from '../../../layers/facade/evidence/source-freshness.js'
 import { renderPagePresentationMeta } from './evidence-meta.js'
 import type { PdfAgent } from '../routes/transport.js'
 import { formatPdfToolData } from './tool-output.js'

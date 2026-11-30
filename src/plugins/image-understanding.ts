@@ -2,11 +2,10 @@ import { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { createImageUnderstandingDispatch, MAX_IMAGE_REQUEST_BYTES, type PdfImageEvidenceResolver } from '../surfaces/host/routes/image-transport.js'
 import { registerPdfTransport } from '../surfaces/host/routes/transport.js'
-import type { SessionOcrAttachmentStore, SessionOcrLlm } from '../engines/ocr/backends/session-llm.js'
 import { createDshVisionBackend, resolveSessionVisionModel, supportsSessionImages } from '../engines/image/backends/dsh.js'
 import { HostImageUnderstandingService, ImageUnderstandingError } from '../engines/image/service/index.js'
 import { pdfCapabilities } from '../capabilities/index.js'
-import { createPdfEngineRouting } from '../engines/spi/routing/index.js'
+import { createPdfEngineRouting, type DshImageAttachmentStore, type DshVisionStreamLlm } from '../engines/spi/routing/index.js'
 
 export type { ImageUnderstandingBackend, ImageUnderstandingAvailability, ImageUnderstandingResult,
   ImageUnderstandingRequest } from '../engines/image/service/index.js'
@@ -43,8 +42,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => () => service.dispose(), 'image-understanding: dispose requests')
   ctx.effect(() => service.register(createDshVisionBackend({
     selectedModel: (sessionId, signal) => resolveSessionVisionModel(ctx, sessionId, signal),
-    getLlm: () => ctx.get('llm') as SessionOcrLlm | undefined,
-    getAttachments: () => ctx.get('attachments') as SessionOcrAttachmentStore | undefined,
+    getLlm: () => ctx.get('llm') as DshVisionStreamLlm | undefined,
+    getAttachments: () => ctx.get('attachments') as DshImageAttachmentStore<'image/png'> | undefined,
   })), 'image-understanding: DSH visual-model backend')
   ctx.effect(() => {
     const fiber = ctx.inject(['pdfCapabilities'], scope => {

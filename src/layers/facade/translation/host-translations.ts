@@ -5,7 +5,7 @@ import { createTranslationRegistry, translationContextLimit, TranslationError } 
 import { createDshModelTranslationEngine, type DshTranslationLlm } from '../../../engines/translation/backends/session-model.js'
 import { resolveSessionModel, SessionModelRouteError, type SessionModelRoute } from '../../../engines/spi/routing/index.js'
 import { effectiveTranslationEngine, translationSourceLanguage, translationTargetLanguages, type PdfSettings } from '../../../shared/contracts.js'
-import type { PdfAgent, PdfDispatch } from '../../../contracts/rpc/pdf-dispatch.js'
+import type { PdfAgent, PdfDispatch } from '../../../contracts/rpc/index.js'
 
 export interface TranslationHostContext {
   get(key: 'llm'): DshTranslationLlm | undefined

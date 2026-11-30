@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
-import { nodeTestFiles } from './node-test-files.mjs'
+import { nodeTestFiles } from './run-node-tests.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const major = Number(process.versions.node.split('.')[0])
@@ -48,7 +48,7 @@ async function projectFingerprint() {
   const configs = (await readdir(root)).filter(name => /^tsconfig(?:\..+)?\.json$/.test(name))
   const paths = [...await filesBelow('src'), ...await filesBelow('native/pdfium'), ...await filesBelow('tests'), ...await filesBelow('scripts'),
     'native/backend/pdfium/pdfium-worker.cpp', 'native/worker/worker-runtime.cpp',
-    'native/form-callback-test.cpp', 'native/CMakeLists.txt', 'native/dependencies.json',
+    'native/form-callback-test.cpp', 'native/worker/write-reply-test.cpp', 'native/CMakeLists.txt', 'native/dependencies.json',
     'package.json', 'package-lock.json', ...configs,
     'vitest.web.config.ts', 'cordis.patch.yml'].sort()
   const hash = createHash('sha256')

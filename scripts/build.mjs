@@ -32,8 +32,8 @@ await new Promise((resolveBuild, rejectBuild) => {
 // relative imports between src modules intact.
 const manifest = JSON.parse(await readFile(join(project, 'package.json'), 'utf8'))
 const declarationSources = new Map([
-  ['./dist/types/host/ocr-plugin.d.ts', 'src/plugins/public/ocr-host.d.ts'],
-  ['./dist/types/host/image-understanding-plugin.d.ts', 'src/plugins/public/image-understanding-host.d.ts'],
+  ['./dist/types/host/ocr-plugin.d.ts', 'src/plugins/ocr.d.ts'],
+  ['./dist/types/host/image-understanding-plugin.d.ts', 'src/plugins/image-understanding.d.ts'],
   ['./dist/types/ocr/index.d.ts', 'src/engines/ocr/sdk/index.d.ts'],
   ['./dist/types/translation/index.d.ts', 'src/engines/translation/sdk/index.d.ts'],
   ['./dist/types/modules/capabilities/index.d.ts', 'src/capabilities/index.d.ts'],
@@ -60,6 +60,9 @@ const common = {
   legalComments: 'inline',
   logLevel: 'info',
 }
+const node = {
+  ...common, platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+}
 const browser = {
   ...common, platform: 'browser', target: ['chrome120', 'firefox121', 'safari17.4'],
   mainFields: ['browser', 'module', 'main'],
@@ -68,21 +71,17 @@ const browser = {
 
 // Host imports belong to the installed Harness profile, not to a second bundled runtime.
 const hostBuild = await build({
-  ...common, entryPoints: ['src/plugins/reader/host.ts'], outfile: 'dist/index.js',
-  platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+  ...node, entryPoints: ['src/plugins/reader/host.ts'], outfile: 'dist/index.js',
   banner: { js: 'import { createRequire as __pdfCreateRequire } from "node:module";\nconst require = __pdfCreateRequire(import.meta.url);' },
 })
 const nativeProviderBuild = await build({
-  ...common, entryPoints: ['src/plugins/native.ts'], outfile: 'dist/native-provider.js',
-  platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+  ...node, entryPoints: ['src/plugins/native.ts'], outfile: 'dist/native-provider.js',
 })
 const ocrHostBuild = await build({
-  ...common, entryPoints: ['src/plugins/ocr.ts'], outfile: 'dist/ocr-host.js',
-  platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+  ...node, entryPoints: ['src/plugins/ocr.ts'], outfile: 'dist/ocr-host.js',
 })
 const imageHostBuild = await build({
-  ...common, entryPoints: ['src/plugins/image-understanding.ts'], outfile: 'dist/image-host.js',
-  platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+  ...node, entryPoints: ['src/plugins/image-understanding.ts'], outfile: 'dist/image-host.js',
 })
 
 // The Harness client loader supplies these shared platform modules. Bundle
@@ -127,12 +126,10 @@ const translationBuild = await build({
   ...browser, entryPoints: ['src/engines/translation/sdk/index.ts'], outfile: 'dist/translation.js', format: 'esm',
 })
 const embeddingBuild = await build({
-  ...common, entryPoints: ['src/engines/embedding/sdk/index.ts'], outfile: 'dist/embedding.js',
-  platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+  ...node, entryPoints: ['src/engines/embedding/sdk/index.ts'], outfile: 'dist/embedding.js',
 })
 const capabilityBuild = await build({
-  ...common, entryPoints: ['src/capabilities/index.ts'], outfile: 'dist/capabilities.js',
-  platform: 'node', target: 'node22', format: 'esm', external: ['@deepseek-ai/*'],
+  ...node, entryPoints: ['src/capabilities/index.ts'], outfile: 'dist/capabilities.js',
 })
 const enginesBuild = await build({
   ...browser, entryPoints: ['src/engines/spi/index.ts'], outfile: 'dist/engines.js', format: 'esm',

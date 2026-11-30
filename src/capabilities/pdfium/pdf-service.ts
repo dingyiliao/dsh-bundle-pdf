@@ -13,14 +13,14 @@ import { CapabilityRegistry, pdfCapabilities, requiredPdfOpenCapabilities } from
 import { projectedReaderOutline } from '../../layers/document/outlines/index.js'
 import { inspectFormPage } from '../../layers/document/forms/index.js'
 import { paintFormLabels } from './form-labels.js'
-import type { TextRecovery } from '../../engines/ocr/backends/local-text-recovery.js'
+import type { TextRecovery } from '../../engines/ocr/backends/local-tesseract.js'
 import { createPageOcrArtifacts, type OcrProducerIdentity, type PageOcrArtifacts } from '../../layers/derived/content/index.js'
 import type { OcrOutput } from '../../engines/ocr/sdk/index.js'
 import { NativeViewport } from '../../shared/geometry/native-viewport.js'
 import type { NativeOutlineItem, NativeTextContent, ReaderDescriptor } from '../../shared/native.js'
 import { binaryResult, type PdfDispatch } from '../../contracts/rpc/index.js'
 import type { createWorkingCopyService, HostWorkspaceSnapshot } from '../../layers/document/working-copy/index.js'
-import type { IndexPerformanceMetric } from '../../shared/indexing-performance.js'
+import type { IndexPerformanceMetric } from '../../shared/indexing-performance-runtime.js'
 import type { PdfDocumentInfo } from '../../shared/pdf-types.js'
 
 const id = z.string().min(1).max(512)

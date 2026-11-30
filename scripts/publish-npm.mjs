@@ -4,7 +4,10 @@ import { readFile, readdir } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { archiveCommand, archiveFile, nativePackageName, npmCli, readPackage, releasePackage, sha256, targets } from './package-utils.mjs'
+import {
+  archiveCommand, archiveFile, isForbiddenMainSourcePath, missingExportTarget,
+  nativeBinaryNames, nativePackageName, npmCli, readPackage, releasePackage, sha256, targets,
+} from './package-utils.mjs'
 
 const registry = 'https://registry.npmjs.org'
 const execute = promisify(execFile)
@@ -60,8 +63,7 @@ async function verifyNative(archive, metadata, target, lock) {
   if (metadata.bin || ['dependencies', 'optionalDependencies', 'devDependencies'].some(key => metadata[key] && Object.keys(metadata[key]).length)) {
     throw new Error(`Native package must contain no extra dependencies or commands: ${metadata.name}`)
   }
-  const executable = `dsh-pdf-native${os === 'win32' ? '.exe' : ''}`
-  const library = os === 'win32' ? 'pdfium.dll' : os === 'darwin' ? 'libpdfium.dylib' : 'libpdfium.so'
+  const { executable, library } = nativeBinaryNames(os)
   const required = ['package/package.json', 'package/LICENSE', 'package/bin/manifest.json',
     `package/bin/${executable}`, `package/bin/${library}`, 'package/bin/PDFIUM_LICENSE', 'package/bin/JSON_LICENSE.MIT']
   if (required.some(path => !files.includes(path)) || !files.some(path => path.startsWith('package/bin/licenses/'))
@@ -87,20 +89,15 @@ function verifyMain(archive, metadata, main) {
   for (const key of ['exports', 'dsh', 'dependencies', 'peerDependencies', 'peerDependenciesMeta', 'engines', 'os', 'cpu', 'libc', 'bin']) {
     if (JSON.stringify(metadata[key]) !== JSON.stringify(main[key])) throw new Error(`Main package ${key} differs from the release manifest`)
   }
-  if (files.some(path => /^package\/(?:src|native|tests|node_modules)\//.test(path) || path.startsWith('package/dist/native/')
-      || path.endsWith('.map') || /\.(?:tsx?|cpp|cc|h|hpp)$/.test(path) && !path.endsWith('.d.ts') && !path.startsWith('package/examples/')
-      || /(?:^|\/)(?:credentials?|secrets?|tokens?)\.(?:json|txt)$/.test(path) || /\.(?:pem|key)$/.test(path))) {
+  const stripped = files.map(path => path.slice('package/'.length))
+  if (stripped.some(path => /^(?:src|native|tests|node_modules)\//.test(path)
+      || path.startsWith('dist/native/') || isForbiddenMainSourcePath(path))) {
     throw new Error('Main package contains source, native binaries, credentials or temporary files')
   }
-  const publicFiles = Object.values(metadata.exports ?? {}).flatMap(value => typeof value === 'string' ? [value]
-    : value && typeof value === 'object' ? Object.values(value) : [])
-  for (const path of [...publicFiles, './dist/index.js', './dist/client.js', './dist/THIRD_PARTY_NOTICES.md', './cordis.patch.yml']) {
-    if (typeof path !== 'string' || !path.startsWith('./')) throw new Error('Invalid public package export')
-    if (path.includes('*')) {
-      const [start, end] = `package/${path.slice(2)}`.split('*')
-      if (!files.some(file => file.startsWith(start) && file.endsWith(end))) throw new Error(`Main package is missing ${path}`)
-    } else if (!files.includes(`package/${path.slice(2)}`)) throw new Error(`Main package is missing ${path}`)
-  }
+  const missing = missingExportTarget(stripped, metadata.exports, [
+    './dist/index.js', './dist/client.js', './dist/THIRD_PARTY_NOTICES.md', './cordis.patch.yml',
+  ])
+  if (missing) throw new Error(`Main package is missing ${missing}`)
 }
 
 /** Validate the entire release before any registry write can take place. */

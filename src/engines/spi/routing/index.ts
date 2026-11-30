@@ -3,3 +3,7 @@ export type { SessionModelRoute, SessionModelRouteContext } from './session-mode
 export { createPdfEngineRouting } from './engine-routing.js'
 export { sessionModelCacheIdentity } from './model-cache-identity.js'
 export type { SessionModelInfo } from './model-cache-identity.js'
+export { consumeDshTextStream, waitForAbort } from './dsh-stream.js'
+export type {
+  DshImageAttachmentStore, DshImageReference, DshStreamChunk, DshStreamErrors, DshVisionStreamLlm,
+} from './dsh-stream.js'

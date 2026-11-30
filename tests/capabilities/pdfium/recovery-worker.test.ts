@@ -3,7 +3,7 @@ import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { resolve } from 'node:path'
 import { attachTextRecoveryWorker } from '../../../src/engines/ocr/backends/text-recovery-worker.ts'
-import { createLocalTextRecovery } from '../../../src/engines/ocr/backends/local-text-recovery.ts'
+import { createLocalTextRecovery } from '../../../src/engines/ocr/backends/local-tesseract.ts'
 
 test('local recovery worker wires one dispatcher, shipped core/language reads, and explicitly denies networking', async () => {
   let adapter!: Parameters<NonNullable<Parameters<typeof attachTextRecoveryWorker>[2]>['setAdapter']>[0]

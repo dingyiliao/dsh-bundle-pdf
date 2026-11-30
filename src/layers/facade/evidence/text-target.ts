@@ -1,8 +1,8 @@
 import type { PdfRect } from '../../../shared/pdf-types.js'
 import { locateTextOffsetRange } from '../../../shared/geometry/text-target.js'
-import { joinPageText } from '../../../shared/page-text.js'
+import { joinPageText, splitsScalar } from '../../../shared/page-text.js'
 import type { HostWorkspaceSnapshot, WorkingCopyReadPort } from '../../document/working-copy/index.js'
-import { readEvidencePageText, type AgentPageReadPort } from './agent-page-read.js'
+import type { AgentPageReadPort } from './agent-page-read.js'
 import { evidenceSha256 } from './provenance.js'
 import { savedTextReferenceSchema, savedTextRangeReferenceSchema, type EvidenceReferenceStore } from './reference-store.js'
 import { assertFreshSource, type FreshSourceRead } from './source-freshness.js'
@@ -39,11 +39,6 @@ function identity(snapshot: HostWorkspaceSnapshot) {
   return { id: snapshot.id, path: snapshot.path, revision: snapshot.revision,
     contentVersion: snapshot.contentVersion, sourceVersion: snapshot.sourceVersion,
     sourceDigest: evidenceSha256(snapshot.bytes) }
-}
-
-function splitsScalar(text: string, offset: number): boolean {
-  const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset)
-  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
 }
 
 /** A subquote is scoped to the attested occurrence, never searched across the page. */
@@ -123,7 +118,7 @@ export function createTextReferenceResolver(workspaces: WorkingCopyReadPort, pag
       if (readSource) await assertFreshSource(sessionId, before, readSource, signal)
       signal.throwIfAborted()
       assertCurrent(workspaces.readSnapshot(sessionId, documentId))
-      const read = await readEvidencePageText(pages, sessionId, documentId, evidence.page, signal)
+      const read = await pages.readPageText(sessionId, documentId, evidence.page, signal)
       signal.throwIfAborted()
       assertCurrent(read.snapshot)
       assertCurrent(workspaces.readSnapshot(sessionId, documentId))

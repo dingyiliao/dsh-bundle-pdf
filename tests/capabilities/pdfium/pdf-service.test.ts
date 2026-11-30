@@ -7,14 +7,14 @@ import { createPdfService } from '../../../src/capabilities/pdfium/index.ts'
 import { CapabilityRegistry, pdfCapabilities } from '../../../src/capabilities/index.ts'
 import { NativeWorker } from '../../../src/native-boundary/host/native-worker.ts'
 import { selectionGeometryChunkSchema } from '../../../src/native-boundary/protocol/selection.ts'
-import type { PdfAgent } from '../../../src/contracts/rpc/pdf-dispatch.ts'
+import type { PdfAgent } from '../../../src/contracts/rpc/index.ts'
 import { memoryWorkspace, nativeFixture } from '../../native-fixture.ts'
 import { classicPdf, pdfDict, pdfHex, pdfStream, plainPdf, ref } from '../../fixtures/pdf-fixture-kit.ts'
 import { nativeTestSubprocess } from '../../native-test-subprocess.ts'
 import { recoverableOutlineFixture } from '../../fixtures/recoverable-outline.ts'
 import { acroformFixture } from '../../fixtures/acroform.ts'
 import { encodePng } from '../../../src/capabilities/pdfium/png.ts'
-import type { IndexPerformanceMetric } from '../../../src/shared/indexing-performance.ts'
+import type { IndexPerformanceMetric } from '../../../src/shared/indexing-performance-runtime.ts'
 
 const executable = process.env.DSH_PDF_NATIVE_HELPER ?? resolve(`dist/native/dsh-pdf-native${process.platform === 'win32' ? '.exe' : ''}`)
 if (process.env.DSH_PDF_REQUIRE_NATIVE_TESTS === '1' && !existsSync(executable)) throw new Error('Native tests require a built helper')

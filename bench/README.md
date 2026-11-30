@@ -1,6 +1,6 @@
 # PDF 组件基准：运行协议
 
-本目录直接测量 Host 解析、投影和保存物化，以及 Chromium 中的原生 PDFium Reader；另有检索排名、集成和索引持久化基准。它们不运行完整 DSH Desktop，也不与其他 PDF 软件比较。结果适合同协议回归，不单独证明端到端提速。已冻结的结果与解释边界见 [性能证据](../performance.md)。
+本目录直接测量 Host 解析、投影和保存物化，以及 Chromium 中的原生 PDFium Reader；另有检索排名、集成和索引持久化基准。它们不运行完整 DSH Desktop，也不与其他 PDF 软件比较。结果适合同协议回归，不单独证明端到端提速。已冻结的结果与解释边界见 [性能证据](../docs/performance.md)。
 
 ## 运行
 

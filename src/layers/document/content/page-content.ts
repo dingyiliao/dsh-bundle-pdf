@@ -1,3 +1,7 @@
+import type { OcrOutput } from '../../../engines/ocr/sdk/index.js'
+import { NativeViewport } from '../../../shared/geometry/native-viewport.js'
+import { splitsScalar } from '../../../shared/page-text.js'
+import type { PdfPageInfo } from '../../../shared/pdf-types.js'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
@@ -111,10 +115,6 @@ export type PageContent = z.infer<typeof PageContentSchema>
 type PageContentSourceIdentity = Pick<PageContent, 'sourceDigest' | 'indexContentDigest' | 'indexPageDigest'>
 export type PageContentIdentity = PageContentSourceIdentity & Pick<PageContent, 'page' | 'extractionIdentity'>
 
-function splitsScalar(text: string, offset: number): boolean {
-  const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset)
-  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
-}
 function validRange(text: string, start: number, end: number): boolean {
   return start <= end && end <= text.length && !splitsScalar(text, start) && !splitsScalar(text, end)
 }
@@ -160,4 +160,62 @@ export function appendPageRepresentation(page: PageContent, blockId: string, rep
 export function parsePageContent(value: unknown): PageContent | undefined {
   const result = PageContentSchema.safeParse(value)
   return result.success ? result.data : undefined
+}
+
+/** Byte identity for a source or materialized PDF; not page-content identity. */
+export function digestPdfBytes(bytes: Uint8Array): string {
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+}
+
+/** V1 draft baseline encoding. Keep byte-for-byte equality with existing records. */
+export function encodePdfBaseline(bytes: Uint8Array): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+}
+
+/** Decode only the exact baseline recorded for this source. */
+export function decodePdfBaseline(original: string, expectedDigest: string): Uint8Array {
+  const bytes = Buffer.from(original, 'base64')
+  if (encodePdfBaseline(bytes) !== original || digestPdfBytes(bytes) !== expectedDigest) {
+    throw Object.assign(new Error('Saved draft source bytes failed their integrity check'), { code: 'pdf/draft-damaged' })
+  }
+  return bytes
+}
+
+/** Source authority, stale snapshots and cancellation cannot become a successful
+ * partial extraction. Contributor adapters may wrap these typed failures. */
+export function fatalContentError(error: unknown): unknown | undefined {
+  const seen = new Set<object>()
+  let current = error
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current)
+    const code = 'code' in current && typeof current.code === 'string' ? current.code : ''
+    if ('name' in current && current.name === 'AbortError'
+      || ['cancelled', 'pdf/image-cancelled', 'pdf/cancelled', 'pdf/not-found', 'pdf/unknown-document',
+        'pdf/unavailable', 'FS_SANDBOX_DENIED', 'EACCES', 'EPERM', 'ENOENT'].includes(code)
+      || /^pdf\/(?:source-|stale-|session-|access-|permission-)/.test(code)) return current
+    current = 'cause' in current ? current.cause : undefined
+  }
+}
+
+/** Preserve recognized source offsets and convert page pixels to unrotated PDF coordinates once. */
+export function ocrPageContentSpans(output: OcrOutput, geometry: PdfPageInfo,
+  width: number, height: number): NonNullable<PageRepresentation['spans']> {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    throw new RangeError('OCR content image dimensions must be positive integers.')
+  }
+  const viewport = new NativeViewport(geometry, 1)
+  const spans: NonNullable<PageRepresentation['spans']> = []
+  let cursor = 0
+  for (const word of output.words) {
+    if (!word.text || !word.box) continue
+    const start = output.text.indexOf(word.text, cursor)
+    if (start < 0) continue
+    const box = word.box
+    const a = viewport.convertToPdfPoint(box.x0 / width * viewport.width, box.y0 / height * viewport.height)
+    const b = viewport.convertToPdfPoint(box.x1 / width * viewport.width, box.y1 / height * viewport.height)
+    const rectPdf: [number, number, number, number] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
+    if (rectPdf[2] > rectPdf[0] && rectPdf[3] > rectPdf[1]) spans.push({ startUtf16: start, endUtf16: start + word.text.length, rectPdf })
+    cursor = start + word.text.length
+  }
+  return spans
 }

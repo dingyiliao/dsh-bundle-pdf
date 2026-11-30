@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { EngineDirectory, engineProbe, engineCacheIdentity, validateEngineConfiguration,
+import { EngineDirectory, engineProbe, engineCacheIdentity, runEngineTask, validateEngineConfiguration,
   type BackendCacheIdentity, type EngineCacheIdentity, type EngineBinding, type EngineConfiguration } from '../../spi/index.js'
 import { validateOcrOutput, validateOcrRequest, OcrError, type OcrAvailability, type OcrEngineDescriptor,
   type OcrOutput, type OcrRequest } from '../sdk/index.js'
@@ -304,41 +304,22 @@ export class HostOcrService {
     if (maxPixels && request.width * request.height > maxPixels) {
       throw new OcrError('limit-exceeded', 'The image exceeds the selected OCR backend’s pixel limit.')
     }
-    const controller = new AbortController()
-    this.tasks.set(controller, backend)
-    const cancel = () => controller.abort(new OcrError('cancelled', 'OCR was cancelled.'))
-    request.signal?.addEventListener('abort', cancel, { once: true })
-    if (request.signal?.aborted) cancel()
-    const timer = setTimeout(() => controller.abort(new OcrError('timeout', 'OCR exceeded its time limit.')),
-      request.timeoutMs ?? 120_000)
-    let abortListener: (() => void) | undefined
-    const cancellation = new Promise<never>((_, reject) => {
-      abortListener = () => reject(controller.signal.reason)
-      controller.signal.addEventListener('abort', abortListener, { once: true })
-      if (controller.signal.aborted) abortListener()
-    })
-    try {
-      controller.signal.throwIfAborted()
+    return runEngineTask(this.tasks, backend, request.signal, request.timeoutMs ?? 120_000, {
+      cancelled: () => new OcrError('cancelled', 'OCR was cancelled.'),
+      timeout: () => new OcrError('timeout', 'OCR exceeded its time limit.'),
+      wrap: error => error instanceof OcrError ? error : new OcrError('recognition-failed', 'OCR could not recognize the image.', { cause: error }),
+    }, async signal => {
       const snapshot: HostOcrRequest = {
         ...request, image: request.image instanceof Uint8Array ? request.image.slice() : request.image,
         languages: [...request.languages], options: request.options ? structuredClone(request.options) : undefined,
-        binding: selected, signal: controller.signal,
+        binding: selected, signal,
       }
-      const result = await Promise.race([backend.recognize(snapshot, config), cancellation])
-      controller.signal.throwIfAborted()
+      const result = await backend.recognize(snapshot, config)
+      signal.throwIfAborted()
       checkOutputLimits(result)
       return { ...validateOcrOutput(result, snapshot),
         source: { backendId: selected.engineId, backendVersion: this.backends.descriptor(selected.engineId)!.version } }
-    } catch (error) {
-      if (controller.signal.aborted) throw controller.signal.reason
-      if (error instanceof OcrError) throw error
-      throw new OcrError('recognition-failed', 'OCR could not recognize the image.', { cause: error })
-    } finally {
-      clearTimeout(timer)
-      request.signal?.removeEventListener('abort', cancel)
-      if (abortListener) controller.signal.removeEventListener('abort', abortListener)
-      this.tasks.delete(controller)
-    }
+    })
   }
 
   dispose(): void {

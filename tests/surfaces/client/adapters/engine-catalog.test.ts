@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EngineCatalog, EngineDirectory } from '../../../../src/engines/spi/index.ts'
-import { createEngineCatalogStore } from '../../../../src/surfaces/client/adapters/remote/engine-catalog.ts'
-import { createTranslationDirectoryMirror } from '../../../../src/surfaces/client/adapters/remote/translation-directory.ts'
+import { createEngineCatalogStore, createTranslationDirectoryMirror } from '../../../../src/surfaces/client/adapters/remote/engine-catalog.ts'
 import { createPdfInfoRoute } from '../../../../src/surfaces/host/routes/info.ts'
 import { TranslationRegistry } from '../../../../src/engines/translation/sdk/index.ts'
 

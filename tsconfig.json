@@ -22,5 +22,9 @@
       "node"
     ]
   },
-  "include": ["src"]
+  "include": [
+    "src",
+    "tests/**/*.test.ts",
+    "bench"
+  ]
 }

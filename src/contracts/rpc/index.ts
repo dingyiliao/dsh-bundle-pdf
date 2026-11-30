@@ -1,8 +1,8 @@
-export { PDF_ENDPOINT, requestEnvelopeSchema, responseSchema, rpcErrorSchema, rpcResponseSchema } from './envelope.js'
+export {
+  PDF_ENDPOINT, binaryResult, isBinaryResult, readingPositionSchema,
+  requestEnvelopeSchema, responseSchema, rpcErrorSchema, rpcResponseSchema,
+} from './envelope.js'
+export type { BinaryResult, PdfAgent, PdfDispatch } from './envelope.js'
 export { wireSnapshotSchema, wireAnnotationSchema } from './workspace.js'
 export type { WireSnapshot } from './workspace.js'
 export { operationSchema, requestSchema } from './requests.js'
-export { readingPositionSchema } from './reading-position.js'
-export type { PdfAgent, PdfDispatch } from './pdf-dispatch.js'
-export { binaryResult, isBinaryResult } from './binary-result.js'
-export type { BinaryResult } from './binary-result.js'

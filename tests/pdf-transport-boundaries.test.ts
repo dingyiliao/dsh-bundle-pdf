@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { binaryResult, PDF_ENDPOINT } from '../src/contracts/rpc/index.ts'
-import type { PdfDispatch } from '../src/contracts/rpc/pdf-dispatch.ts'
+import type { PdfDispatch } from '../src/contracts/rpc/index.ts'
 import { registerPdfTransport } from '../src/surfaces/host/routes/transport.ts'
 
 type Route = Parameters<Parameters<typeof registerPdfTransport>[0]['connection']['fetch']['register']>[0]

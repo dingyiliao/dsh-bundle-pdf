@@ -3,9 +3,18 @@ import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decode } from '@jridgewell/sourcemap-codec'
 import ts from 'typescript'
-import { nativeWorkerSources } from './native-coverage-sources.mjs'
+export const nativeWorkerSources = [
+  'native/backend/pdfium/pdfium-worker.cpp',
+  'native/worker/worker-runtime.cpp',
+  'native/pdfium/document-annotations.h',
+  'native/pdfium/document-forms.h',
+  'native/pdfium/document-metadata.h',
+  'native/pdfium/document-save.h',
+  'native/pdfium/selection-geometry.h',
+]
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 const [nodeReport, browserReport, nativeReport, outputPath] = process.argv.slice(2)
 if (!nodeReport || !browserReport || !nativeReport) {
   throw new Error('Usage: node scripts/report-project-coverage.mjs <node.lcov> <browser.lcov> <native.lcov> [report.json]')
@@ -224,3 +233,4 @@ const report = { scope: 'TypeScript source lines mapped to emitted JavaScript un
 }
 if (outputPath) await writeFile(resolve(outputPath), `${JSON.stringify(report, null, 2)}\n`)
 if (!report.lineCoverageComplete) process.exitCode = 1
+}

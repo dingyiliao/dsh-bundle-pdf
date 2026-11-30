@@ -2,6 +2,19 @@ import { z } from 'zod'
 
 export const PDF_ENDPOINT = 'pdf.dispatch.v2'
 
+/** Host-authenticated caller identity passed from the RPC surface into PDF operations. */
+export interface PdfAgent {
+  readonly session: { readonly id: string; readonly header: { readonly cwd?: string } }
+}
+
+/** One domain operation dispatched through the authenticated PDF RPC endpoint. */
+export type PdfDispatch = (
+  sessionId: string,
+  input: Record<string, unknown>,
+  agent: PdfAgent,
+  signal: AbortSignal,
+) => Promise<unknown>
+
 /** The Connection carrier authenticates this envelope before resource lookup. */
 export const requestEnvelopeSchema = z.object({
   type: z.literal('client-request'),
@@ -30,3 +43,31 @@ export function rpcResponseSchema<
 }
 
 export const responseSchema = rpcResponseSchema(z.unknown())
+
+const anchor = z.object({ x: z.number().finite().min(0).max(1), y: z.number().finite().min(0).max(1) }).strict()
+
+/** Shared location shape for reading-position RPC and durable V1 records. */
+export const readingPositionSchema = z.object({
+  page: z.number().int().min(1).max(100000), x: z.number().finite(), y: z.number().finite(),
+  scale: z.number().finite().positive(), fit: z.enum(['custom', 'width', 'page']),
+  viewportAnchor: anchor.optional(),
+}).strict()
+
+const binaryTag = Symbol('pdf.binary-response')
+
+/** Internal binary response carried from a host operation to its RPC transport. */
+export interface BinaryResult {
+  [binaryTag]: true
+  value: Record<string, unknown>
+  bytes: Uint8Array
+  mime: string
+}
+
+/** Uses the Connection multipart attachment codec; never Base64 JSON. */
+export function binaryResult(value: Record<string, unknown>, bytes: Uint8Array, mime: string): BinaryResult {
+  return { [binaryTag]: true, value: { ...value, bytes: null }, bytes, mime }
+}
+
+export function isBinaryResult(value: unknown): value is BinaryResult {
+  return typeof value === 'object' && value !== null && binaryTag in value
+}

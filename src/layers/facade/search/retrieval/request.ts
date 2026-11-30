@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { decodeJsonCursor, encodeJsonCursor } from '../../evidence/tool-cursor.js'
 
 /** Normalize search requests; cursor authority and freshness stay with the service binding. */
 export const retrievalQuerySchema = z.object({
@@ -20,13 +21,9 @@ export type RetrievalQuery = z.infer<typeof retrievalQuerySchema>
 export type RetrievalPrepareScope = z.infer<typeof retrievalPrepareSchema>
 
 export function parseRetrievalCursor(token: string): z.infer<typeof cursorSchema> {
-  try {
-    const decoded = Buffer.from(token, 'base64url')
-    if (decoded.toString('base64url') !== token) throw new Error('Invalid encoding')
-    return cursorSchema.parse(JSON.parse(decoded.toString('utf8')))
-  } catch { throw Object.assign(new Error('Invalid retrieval cursor; restart the search'), { code: 'pdf/invalid-window' }) }
+  return decodeJsonCursor(token, cursorSchema, 'Invalid retrieval cursor; restart the search')
 }
 
 export function encodeRetrievalCursor(value: z.infer<typeof cursorSchema>): string {
-  return Buffer.from(JSON.stringify(value)).toString('base64url')
+  return encodeJsonCursor(value)
 }

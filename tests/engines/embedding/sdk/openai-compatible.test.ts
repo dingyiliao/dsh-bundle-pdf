@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EmbeddingError, EmbeddingRegistry } from '../../../../src/engines/embedding/sdk/index.js'
 import { createOpenAiCompatibleEmbeddingEngine, QWEN3_RETRIEVAL_INSTRUCTION } from '../../../../src/engines/embedding/backends/openai-compatible.js'
-import type { IndexPerformanceMetric } from '../../../../src/shared/indexing-performance.js'
+import type { IndexPerformanceMetric } from '../../../../src/shared/indexing-performance-runtime.js'
 
 const FIXTURE_MODEL_REVISION = 'test-model-revision'
 const binding = { engineId: 'local-qwen3-embedding', config: { dimensions: 2, queryInstruction: QWEN3_RETRIEVAL_INSTRUCTION } }

@@ -17,9 +17,9 @@ Installation runs no build or download hooks.
    breaking changes, migration steps and known issues; write `None` rather than
    silently omitting an applicable heading. Keep the version in `package.json`
    and its lockfile as the source of truth.
-3. Run the complete project checks. Push a review branch matching `feat/npm-*`
-   or use a pull request to run the five-platform installation matrix and Web /
-   project coverage checks.
+3. Run the complete project checks. Merged pull requests and manual
+   `workflow_dispatch` runs on `native.yml` execute the five-platform
+   installation matrix and Web / project coverage checks.
 4. Use the six package archives from the same successful workflow run:
    `dsh-pdf-main` and the five `dsh-pdf-native-<target>` artifacts. Do not mix
    runs.
@@ -70,16 +70,16 @@ npm requires CLI
 11.5.1 or newer and Node 22.14 or newer; the release job uses Node 24.
 See [npm's setup instructions](https://docs.npmjs.com/trusted-publishers/).
 
-- **Automatic:** increase the root `package.json` version and update its lockfile,
-  then push to `main`. The gate compares the entire push's before/after versions,
-  including pushes containing multiple commits. An unchanged version does not
-  publish. The workflow never changes the version for you.
-- **Manual or retry:** run `native.yml` on `main` with `publish` enabled. This also
-  supports a first publication when a new `main` branch has no previous baseline.
-- Both paths publish only stable `x.y.z` versions. Prereleases and build-metadata
-  versions are skipped; this workflow has no prerelease dist-tag policy. Automatic
-  downgrades or an unreadable previous baseline fail closed. Pull requests,
-  feature branches and manual runs without `publish` never publish.
+- **Release trigger:** increase the root `package.json` version and update its
+  lockfile on `main`, then trigger `native.yml` via `workflow_dispatch` with
+  `publish` enabled. The release gate verifies that the target version is a new
+  stable release and never modifies `package.json` for you.
+- **Verification-only runs:** merged pull requests and manual `workflow_dispatch`
+  runs with `publish` left `false` run the build, native matrix, Web E2E and
+  project coverage checks without publishing.
+- Only stable `x.y.z` versions are published. Prereleases and build-metadata
+  versions are skipped; this workflow has no prerelease dist-tag policy.
+  Downgrades or an unreadable baseline fail closed.
 
 Publication waits for all five platform builds, clean installation checks,
 Web tests, 100% project line coverage and the main-package build. It uses only

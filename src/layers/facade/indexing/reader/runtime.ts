@@ -12,7 +12,7 @@ import { createDocumentIndexes } from '../document-indexes.js'
 import { createRetrievalPrefetch } from '../retrieval-prefetch.js'
 import { createPdfIndexing } from '../indexing.js'
 import type { createIndexingDiagnostics } from '../indexing-diagnostics.js'
-import { freshSourceReader } from '../../evidence/fresh-source.js'
+import { freshSourceReader } from '../../evidence/source-freshness.js'
 import type { registerPdfTransport } from '../../../../surfaces/host/routes/transport.js'
 
 type IndexingDependencies = {

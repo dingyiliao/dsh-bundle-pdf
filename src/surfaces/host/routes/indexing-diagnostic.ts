@@ -1,4 +1,4 @@
-import { indexingDiagnosticsRequestSchema, indexingDiagnosticsResultSchema } from '../../../contracts/indexing-diagnostics.js'
+import { indexingDiagnosticsRequestSchema, indexingDiagnosticsResultSchema } from '../../../contracts/indexing.js'
 import type { createIndexingDiagnostics } from '../../../layers/facade/indexing/indexing-diagnostics.js'
 
 interface DesktopPaths {

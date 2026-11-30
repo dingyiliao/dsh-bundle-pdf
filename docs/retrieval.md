@@ -62,8 +62,8 @@ them together.
 Search → **Current PDF index** saves two switches per PDF path:
 
 - **Text recognition (OCR)** (`indexScanPages`, default `true`) recognizes
-  scanned pages or damaged native text using the globally selected OCR engine.
-  The built-in OCR default is `local-tesseract`.
+  scanned pages that have no readable native text using the globally selected OCR
+  engine. The built-in OCR default is `local-tesseract`.
 - **Image descriptions** (`indexImageDescriptions`, default `false`) asks the
   globally selected image-understanding engine for searchable page descriptions.
   This can send page images to the configured provider and incur model cost.
@@ -110,13 +110,13 @@ later edits without rewriting every cached page. Older data whose source can no
 longer be verified may require page extraction again. Identical text can still
 reuse compatible vectors.
 
-New built-in Tesseract extraction shares its raw OCR artifact with automatic
-read-page character-mapping repair. Both use the same clean page image with a
-2048-pixel long edge, excluding annotations and form appearances. This preserves
-repair quality and avoids both rendering and recognition on a matching artifact
-hit, including after Host restart. Cold indexing uses about four times the
-pixels of the earlier 1024-pixel input; local recognition remains limited to one
-worker. Other OCR engines keep their own producer, language and 1024-pixel input
+Built-in Tesseract scan-page extraction stores reusable raw OCR artifacts built
+from a clean page image with a 2048-pixel long edge, excluding annotations and
+form appearances. Matching source bytes, path, page, PDFium build, page geometry
+and producer identity avoid both rendering and recognition on a cache hit,
+including after Host restart. Cold indexing uses about four times the pixels of
+the earlier 1024-pixel input; local recognition remains limited to one worker.
+Other OCR engines keep their own producer, language and 1024-pixel input
 identity. Existing 1024-pixel index representations remain readable and do not
 trigger a rebuild; they cannot substitute for a differently rendered raw OCR
 artifact. Cache reuse always rechecks the current caller's source and access.
@@ -203,5 +203,5 @@ credentials or raw provider responses.
   [`bench/retrieval-integration.ts`](https://github.com/dingyiliao/dsh-bundle-pdf/blob/main/bench/retrieval-integration.ts): synthetic
   ranking and real-PDFium/local-model integration runners. Their small authored
   corpus is a development fixture, not held-out retrieval accuracy evidence.
-- [Performance summary](../performance.md): other frozen component measurements
+- [Performance summary](performance.md): other frozen component measurements
   and their limitations. None establish a full DSH Desktop latency SLA.
