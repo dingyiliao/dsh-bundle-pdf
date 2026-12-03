@@ -13,6 +13,12 @@ type TranslationSelection = TranslationPanelProps['selection'] & {
   ocrRevision?: number
 }
 
+export interface ReaderTranslationState {
+  source: TranslationSelection
+  engine: string
+  timeoutMs: number
+}
+
 function splitsCharacter(text: string, offset: number): boolean {
   const before = text.charCodeAt(offset - 1), after = text.charCodeAt(offset)
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
@@ -30,10 +36,11 @@ export interface ReaderTranslationOptions {
   targetLanguage: string
   engine: string
   timeoutMs: number
+  lifetime?: { translation?: ReaderTranslationState }
   showSidebar(): void
 }
 
-/** Translation source, request ownership and cancellation for one Reader mount. */
+/** A tab owns the captured source and displayed result. Requests belong to the mounted Reader. */
 export function useReaderTranslation(options: ReaderTranslationOptions) {
   const [selection, setSelection] = useState<TranslationSelection | null>(null)
   const selectionRef = useRef(selection)
@@ -42,17 +49,48 @@ export function useReaderTranslation(options: ReaderTranslationOptions) {
   const alive = useRef(false)
   const latest = useRef(options)
   latest.current = options
+  const configuration = useRef({ engine: options.engine, timeoutMs: options.timeoutMs })
 
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false; service.current?.dispose(); service.current = null }
   }, [])
-  useEffect(() => { service.current?.cancel(); selectionRef.current = null; setSelection(null) }, [options.engine, options.timeoutMs])
+  const reset = (keepForReopen = false) => {
+    service.current?.setSource(undefined)
+    if (!keepForReopen && options.lifetime) delete options.lifetime.translation
+    selectionRef.current = null
+    setSelection(null)
+  }
+  useEffect(() => {
+    const { engine, timeoutMs } = options
+    if (configuration.current.engine !== engine || configuration.current.timeoutMs !== timeoutMs) {
+      configuration.current = { engine, timeoutMs }
+      reset()
+    }
+  }, [options.engine, options.timeoutMs])
+
+  useEffect(() => {
+    const { lifetime, snapshot, tabSignal, displayOwnerToken, ownerSequence, engine, timeoutMs } = options
+    const saved = lifetime?.translation
+    if (selection || !saved || !snapshot || tabSignal.aborted || displayOwnerToken !== ownerSequence.current) return
+    const { source } = saved
+    if (saved.engine !== engine || saved.timeoutMs !== timeoutMs || source.documentId !== snapshot.id
+      || source.contentVersion !== snapshot.contentVersion
+      || source.ocrRevision !== undefined && source.ocrRevision !== snapshot.revision) {
+      delete lifetime.translation
+      return
+    }
+    const restored = { ...source, owner: displayOwnerToken }
+    selectionRef.current = restored
+    setSelection(restored)
+  }, [selection, options.lifetime, options.snapshot?.id, options.snapshot?.contentVersion, options.snapshot?.revision,
+    options.displayOwnerToken, options.tabSignal, options.engine, options.timeoutMs])
 
   useEffect(() => {
     const invalidateOcr = () => {
       if (selectionRef.current?.ocrRevision === undefined) return
       service.current?.cancel(new TranslationError('stale-result', 'The OCR transcript is no longer current.'))
+      if (options.lifetime) delete options.lifetime.translation
       selectionRef.current = null
       setSelection(null)
     }
@@ -66,8 +104,7 @@ export function useReaderTranslation(options: ReaderTranslationOptions) {
   }, [selection, options.snapshot?.id, options.snapshot?.contentVersion, options.snapshot?.revision,
     options.displayOwnerToken, options.tabSignal])
 
-  const reset = () => { service.current?.setSource(undefined); selectionRef.current = null; setSelection(null) }
-  const close = () => { service.current?.cancel(); selectionRef.current = null; setSelection(null) }
+  const close = () => reset()
   const capture = (captured: TranslationPanelProps['selection'] & { ocrRevision?: number }): boolean => {
     const { snapshot, displayOwnerToken, ownerSequence, currentSnapshot, showSidebar, tabSignal } = latest.current
     const current = currentSnapshot()
@@ -75,8 +112,10 @@ export function useReaderTranslation(options: ReaderTranslationOptions) {
       || snapshot.id !== current?.id || snapshot.contentVersion !== current.contentVersion
       || snapshot.revision !== current.revision) return false
     service.current?.cancel()
-    const next = { ...captured, owner: ownerSequence.current, documentId: snapshot.id,
+    const next = { ...captured, panel: {}, owner: ownerSequence.current, documentId: snapshot.id,
       contentVersion: snapshot.contentVersion }
+    const { lifetime, engine, timeoutMs } = latest.current
+    if (lifetime) lifetime.translation = { source: next, engine, timeoutMs }
     selectionRef.current = next
     setSelection(next)
     showSidebar()

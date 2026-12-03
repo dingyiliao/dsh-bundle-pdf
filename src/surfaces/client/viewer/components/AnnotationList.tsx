@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PdfAnnotation } from '../../../../shared/pdf-types.js'
 import type { NativeTextContent } from '../../../../shared/native.js'
 import { colorToHex } from '../model/reader-selection.js'
@@ -10,6 +10,11 @@ import { ToolbarIcon } from './ToolbarIcon.js'
 import { ScrollablePanel } from './ScrollablePanel.js'
 
 type AnnotationFilter = 'all' | 'Highlight' | 'Underline' | 'StrikeOut' | 'Text'
+export interface AnnotationListViewState {
+  filter?: AnnotationFilter
+  scrollTop?: number
+  scrollLeft?: number
+}
 const filters: readonly AnnotationFilter[] = ['all', 'Highlight', 'Underline', 'StrikeOut', 'Text']
 // Stable row geometry lets the existing panel scroll (and its overlay scrollbar)
 // cover thousands of annotations without mounting thousands of buttons.
@@ -25,6 +30,8 @@ type TextLease = { promise: Promise<NativeTextContent>; release: () => void }
 
 interface Props {
   annotations: readonly PdfAnnotation[]
+  active?: boolean
+  viewState?: AnnotationListViewState
   selectedId?: string
   pdf: NativeDocument | null
   onSelect: (annotation: PdfAnnotation) => void
@@ -156,16 +163,25 @@ function AnnotationPageGroup({ group, first, end, pinned, totalRows, selectedId,
   </div>
 }
 
-export function AnnotationList({ annotations, selectedId, pdf, onSelect, onDeselect, t }: Props) {
-  const [filter, setFilter] = useState<AnnotationFilter>('all')
+export function AnnotationList({ annotations, active = true, selectedId, pdf, viewState, onSelect, onDeselect, t }: Props) {
+  const [filter, setFilter] = useState<AnnotationFilter>(viewState?.filter ?? 'all')
   const layout = useMemo(() => annotationLayout(annotations, filter), [annotations, filter])
   const list = useRef<HTMLDivElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
   const focusPending = useRef<number | null>(null)
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const focusedIndex = focusedId === null ? -1 : layout.rows.findIndex(annotation => annotation.id === focusedId)
   const textRequests = useRef(new WeakMap<NativeDocument, Map<number, TextRequest>>())
   const cachedExcerpts = useMemo(() => new Map<string, CachedExcerpt>(), [pdf])
   const [viewport, setViewport] = useState({ top: 0, height: 480 })
+
+  useLayoutEffect(() => { setFilter(viewState?.filter ?? 'all') }, [viewState])
+  const hasRows = layout.rows.length > 0
+  useLayoutEffect(() => {
+    if (!active || !scroll.current || !viewState || !hasRows) return
+    scroll.current.scrollTop = viewState.scrollTop ?? 0
+    scroll.current.scrollLeft = viewState.scrollLeft ?? 0
+  }, [viewState, active, hasRows])
 
   useEffect(() => {
     if (!cachedExcerpts.size) return
@@ -201,16 +217,16 @@ export function AnnotationList({ annotations, selectedId, pdf, onSelect, onDesel
   const measure = useCallback(() => {
     const element = list.current
     const scroll = element?.closest<HTMLElement>('.dsh-pdf-panel-scroll')
-    if (!element || !scroll) return
+    if (!active || !element || !scroll) return
     const top = scroll.getBoundingClientRect().top - element.getBoundingClientRect().top
     const height = scroll.clientHeight
     setViewport(previous => Math.abs(previous.top - top) < 1 && previous.height === height ? previous : { top, height })
-  }, [])
+  }, [active])
 
   useEffect(() => {
     const element = list.current
     const scroll = element?.closest<HTMLElement>('.dsh-pdf-panel-scroll')
-    if (!element || !scroll) return
+    if (!active || !element || !scroll) return
     let frame = 0
     const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure() }) }
     const observer = new ResizeObserver(schedule)
@@ -222,7 +238,7 @@ export function AnnotationList({ annotations, selectedId, pdf, onSelect, onDesel
       scroll.removeEventListener('scroll', schedule)
       observer.disconnect(); cancelAnimationFrame(frame)
     }
-  }, [layout.height, measure])
+  }, [active, layout.height, measure])
 
   useEffect(() => {
     const index = focusPending.current
@@ -260,6 +276,7 @@ export function AnnotationList({ annotations, selectedId, pdf, onSelect, onDesel
 
   const actions = <select aria-label={t('reader.filterAnnotations')} value={filter} onChange={event => {
         const next = event.target.value as AnnotationFilter
+        if (viewState) { viewState.filter = next; viewState.scrollTop = 0 }
         setFilter(next)
         setFocusedId(null)
         const scroll = list.current?.closest<HTMLElement>('.dsh-pdf-panel-scroll')
@@ -268,9 +285,13 @@ export function AnnotationList({ annotations, selectedId, pdf, onSelect, onDesel
       }}>
         {filters.map(value => <option key={value} value={value}>{value === 'all' ? t('reader.allAnnotations') : t(`reader.type.${value}`)}</option>)}
       </select>
-  return <ScrollablePanel className="dsh-pdf-comments" headingClassName="dsh-pdf-annotations-heading"
+  return <ScrollablePanel ref={scroll} className="dsh-pdf-comments" headingClassName="dsh-pdf-annotations-heading"
     title={<>{t('reader.comments')} <span className="dsh-pdf-annotation-count">{annotations.length}</span></>}
-    actions={actions}
+    actions={actions} scrollProps={{ onScroll: event => {
+      if (!active || !viewState || !hasRows) return
+      viewState.scrollTop = event.currentTarget.scrollTop
+      viewState.scrollLeft = event.currentTarget.scrollLeft
+    } }}
     verticalLabel={t('reader.verticalScroll')} horizontalLabel={t('reader.horizontalScroll')}>
     {!!layout.groups.length && <div ref={list} className="dsh-pdf-annotation-virtual" role="list" tabIndex={0}
       aria-label={t('reader.comments')} onKeyDown={onKeyDown}
@@ -287,7 +308,7 @@ export function AnnotationList({ annotations, selectedId, pdf, onSelect, onDesel
         const pinned = focusedIndex >= group.firstIndex && focusedIndex < group.firstIndex + group.annotations.length
           ? focusedIndex - group.firstIndex : undefined
         return <AnnotationPageGroup key={group.page} group={group} first={first} end={end} pinned={pinned} totalRows={layout.rows.length}
-          selectedId={selectedId} pdf={pdf} getText={getText} cachedExcerpts={cachedExcerpts} onSelect={onSelect} t={t} />
+          selectedId={selectedId} pdf={active ? pdf : null} getText={getText} cachedExcerpts={cachedExcerpts} onSelect={onSelect} t={t} />
       })}
     </div>}
     {!layout.groups.length && <p className="dsh-pdf-sidebar-empty">

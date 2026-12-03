@@ -134,6 +134,39 @@ test('selecting a mark with comments opens the read card; adding enters a separa
   })
 })
 
+test('leaving an open PDF ends edits to a selected annotation and preserves its sidebar selection', async () => {
+  const note: PdfAnnotation = { ...existing, id: 'note', subtype: 'Text', contents: 'saved note' }
+  const view: { selectedAnnotation?: string } = {}
+  await withAnnotations(async ({ state, options, render, operations }) => {
+    const shown = { ...options, sidebarView: view, fileVisible: true }
+    await render(shown)
+    await act(async () => state().selectAnnotation(existing.id))
+    await act(async () => state().editComment(existing.id))
+    await act(async () => state().setComment('unsubmitted comment'))
+    await render({ ...shown, fileVisible: false })
+    await render(shown)
+    assert.equal(state().commentMode, 'read')
+    assert.equal(state().commentCardOpen, true)
+    assert.equal(state().thread?.comments[0]?.contents, 'saved comment')
+
+    await act(async () => state().selectAnnotation(note.id))
+    await act(async () => state().editNote())
+    await act(async () => state().setNoteText('unsubmitted note'))
+    await render({ ...shown, fileVisible: false })
+    await render(shown)
+    assert.equal(state().noteMode, 'read')
+    assert.equal(state().noteText, 'saved note')
+    assert.equal(view.selectedAnnotation, note.id)
+    assert.deepEqual(operations, [])
+  }, snapshot([existing, note]))
+  await withAnnotations(async ({ state, options, render }) => {
+    await render({ ...options, sidebarView: view })
+    assert.equal(state().selectedAnnotation, note.id)
+    assert.equal(state().noteCardOpen, true)
+    assert.equal(state().noteMode, 'read')
+  }, snapshot([existing, note]))
+})
+
 test('comment marker opens read mode directly and closing it deselects without toolbar flash', async () => {
   await withAnnotations(async ({ state, options, render }) => {
     await render({ ...options, snapshot: snapshot([existing]), pdfAnnotations: [existing] })

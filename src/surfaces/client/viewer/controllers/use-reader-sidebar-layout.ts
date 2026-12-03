@@ -67,6 +67,8 @@ export function useReaderSidebarLayout(options: ReaderSidebarLayoutOptions) {
     if (!body) return
     let focusFrame = 0
     const update = () => {
+      // A tab being hidden or reattached can report zero until the host lays it out.
+      if (body.clientWidth === 0) return
       // Observe the whole pane. Watching just the PDF column would oscillate
       // as sidebar collapse changes its width.
       const isNarrow = readerPaneWidth(body) < 760
@@ -95,5 +97,6 @@ export function useReaderSidebarLayout(options: ReaderSidebarLayoutOptions) {
     }
   }, [bodyRef, navigating, visible])
 
-  return { section: layout.section, expanded: layout.expanded, changeExpanded, show }
+  return { section: layout.section, expanded: layout.expanded, visibleSection: visible && layout.expanded ? layout.section : null,
+    changeExpanded, show }
 }

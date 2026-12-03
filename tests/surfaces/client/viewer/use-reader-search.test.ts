@@ -5,7 +5,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { PdfPageInfo } from '../../../../src/shared/pdf-types.ts'
 import type { NativeDocument } from '../../../../src/surfaces/client/viewer/index.ts'
-import type { OcrPage } from '../../../../src/surfaces/client/viewer/controllers/reader-lifetime.ts'
+import { readerLifetime, type OcrPage } from '../../../../src/surfaces/client/viewer/controllers/reader-lifetime.ts'
 import { useReaderSearch, type ReaderSearchOptions } from '../../../../src/surfaces/client/viewer/index.ts'
 
 const pages: PdfPageInfo[] = [1, 2].map(page => ({ page, cropBox: [0, 0, 400, 600], rotation: 0, userUnit: 1 }))
@@ -20,7 +20,9 @@ function documentWithText(texts: readonly string[]): NativeDocument {
 async function withSearch(run: (fixture: {
   state(): ReturnType<typeof useReaderSearch>
   options: ReaderSearchOptions
+  close(): void
   render(options: ReaderSearchOptions): Promise<void>
+  hide(): Promise<void>
 }) => Promise<void>): Promise<void> {
   const { dom, restore: restoreDom, install: installDom } = createDom('<!doctype html><html><body><div id="root"></div></body></html>', { globals: [] })
 
@@ -30,10 +32,12 @@ async function withSearch(run: (fixture: {
   let latest: ReturnType<typeof useReaderSearch> | undefined
   const Harness = (props: ReaderSearchOptions) => { latest = useReaderSearch(props); return null }
   const options: ReaderSearchOptions = { document: documentWithText(['An Elephant walks', 'no native hit']), pages,
+    lifetime: readerLifetime('session', 'file-a', tab.signal, 10), snapshot: { id: 'file-a', contentVersion: 'v1' },
     ocrPages: new Map<number, OcrPage>([[2, { text: 'ELEPHANT diagram', words: [], engine: 'test', warnings: [] }]]),
     tabSignal: tab.signal, onError: error => { throw error } }
   const render = async (next: ReaderSearchOptions) => { await act(async () => { root.render(React.createElement(Harness, next)) }) }
-  try { await render(options); await run({ state: () => latest!, options, render }) }
+  const hide = async () => { await act(async () => { root.render(null) }) }
+  try { await render(options); await run({ state: () => latest!, options, render, hide, close: () => tab.abort() }) }
   finally {
     await act(async () => root.unmount())
     tab.abort()
@@ -67,6 +71,69 @@ test('content reset invalidates prior results without clearing the user query', 
     await act(async () => { await state().run() })
     assert.equal(state().searched, true)
     assert.equal(state().hits.length, 0)
+  })
+})
+
+test('search restores completed results only for the same open PDF and content version', async () => {
+  await withSearch(async ({ options, state, render, hide, close }) => {
+    await act(async () => state().setQuery('elephant'))
+    await act(async () => { await state().run() })
+    const hits = state().hits
+    await act(async () => state().setQuery('next query'))
+    const other = { ...options, lifetime: {}, snapshot: { id: 'file-b', contentVersion: 'v1' } }
+    await render(other)
+    assert.equal(state().query, '')
+    assert.deepEqual(state().hits, [])
+    await act(async () => state().setQuery('another file'))
+    await hide()
+    await render({ ...options, document: null, snapshot: null })
+    assert.equal(state().query, '')
+    assert.deepEqual(state().hits, [])
+    // The remounted native handle must not read pages just to restore results.
+    const reopened = { ...options, document: documentWithText([]) }
+    await render(reopened)
+    assert.equal(state().query, 'next query')
+    assert.equal(state().hits, hits)
+    assert.equal(state().searched, true)
+    await render({ ...reopened, snapshot: { id: 'file-a', contentVersion: 'v2' } })
+    assert.equal(state().query, 'next query')
+    assert.deepEqual(state().hits, [])
+    assert.equal(state().searched, false)
+    await render(other)
+    assert.equal(state().query, 'another file')
+    await render({ ...other, snapshot: options.snapshot })
+    assert.equal(state().query, '', 'a different document identity cannot inherit a previous query')
+    close()
+    assert.equal(options.lifetime.search, undefined, 'closing releases the query and hit excerpts')
+    const nextTab = new AbortController()
+    try {
+      await render({ ...options, tabSignal: nextTab.signal, lifetime: readerLifetime('session', 'file-a', nextTab.signal, 10) })
+      assert.equal(state().query, '', 'a new occurrence has no saved search')
+    } finally { nextTab.abort() }
+  })
+})
+
+test('a remount during a search restores its query without showing a running or completed search', async () => {
+  await withSearch(async ({ options, state, render, hide }) => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const document = { numPages: 1, async getPage() {
+      await gate
+      return { async getTextContent() { return { items: [] } } }
+    } } as unknown as NativeDocument
+    await render({ ...options, document })
+    await act(async () => state().setQuery('target'))
+    let pending!: Promise<void>
+    await act(async () => { pending = state().run() })
+    assert.equal(state().searching, true)
+    await hide()
+    await render(options)
+    assert.equal(state().query, 'target')
+    assert.equal(state().searching, false)
+    release()
+    await act(async () => { await pending })
+    assert.equal(state().searched, false)
+    assert.deepEqual(state().hits, [])
   })
 })
 

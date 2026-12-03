@@ -23,6 +23,7 @@ async function withTranslation(run: (fixture: {
   state(): ReturnType<typeof useReaderTranslation>
   options: ReaderTranslationOptions
   render(options: ReaderTranslationOptions): Promise<void>
+  detach(): Promise<void>
   opened(): number
   requests: TranslationRequest[]
   unmount(): Promise<void>
@@ -53,7 +54,8 @@ async function withTranslation(run: (fixture: {
   const unmount = async () => { if (!unmounted) { unmounted = true; await act(async () => root.unmount()) } }
   try {
     await render(options)
-    await run({ state: () => latest!, options, render, opened: () => opened, requests, unmount })
+    await run({ state: () => latest!, options, render, opened: () => opened, requests, unmount,
+      detach: async () => { await act(async () => root.render(null)) } })
   } finally {
     await unmount()
     registry.dispose()
@@ -77,6 +79,43 @@ test('translation captures selected text, nearby words, page and current session
     await act(async () => state().close())
     assert.equal(state().selection, null)
   })
+})
+
+test('the tab restores its source only after the same document is ready and rebinds it to the current Reader', async () => {
+  await withTranslation(async ({ state, options, render, detach, opened }) => {
+    const lifetime: NonNullable<ReaderTranslationOptions['lifetime']> = {}
+    await render({ ...options, lifetime })
+    await act(async () => state().begin())
+    const panel = state().selection!.panel
+    await detach()
+    await render({ ...options, lifetime, snapshot: null, displayOwnerToken: null })
+    assert.equal(state().selection, null)
+    const reattached = { ...options, lifetime, ownerSequence: { current: 3 }, displayOwnerToken: 3 }
+    await render(reattached)
+    assert.equal(state().selection?.text, source.text)
+    assert.equal(state().selection?.panel, panel)
+    assert.equal(state().selection?.owner, 3)
+    assert.equal(opened(), 1, 'restoring content leaves the saved sidebar layout alone')
+    await act(async () => state().close())
+    await detach()
+    await render(reattached)
+    assert.equal(state().selection, null)
+    assert.equal(lifetime.translation, undefined)
+  })
+})
+
+test('tab translation history discards the source when the document, content or OCR revision changes while away', async () => {
+  for (const changed of [{ id: 'other' }, { contentVersion: 'v2' }, { revision: 7 }]) {
+    await withTranslation(async ({ state, options, render, detach }) => {
+      const lifetime: NonNullable<ReaderTranslationOptions['lifetime']> = {}
+      await render({ ...options, lifetime })
+      await act(async () => { assert.ok(state().beginOcr(transcript)) })
+      await detach()
+      await render({ ...options, lifetime, snapshot: { ...snapshot, ...changed } })
+      assert.equal(state().selection, null)
+      assert.equal(lifetime.translation, undefined)
+    })
+  }
 })
 
 test('translation rejects a stale owner and resets when the source changes', async () => {

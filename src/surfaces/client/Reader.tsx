@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PdfRect } from '../../shared/pdf-types.js'
 import type { ReaderProps } from './contracts.js'
 import type { AgentNavigationRequest } from '../../contracts/navigation.js'
 import type { WorkspaceSnapshot } from '../../shared/contracts.js'
-import { readerLifetime, ReaderPage, ReaderView, useReaderContextLease, useReaderExplanation, useReaderNavigation, useReaderOcr,
+import { readerLifetime, sidebarViewForDocument, ReaderPage, ReaderView, useReaderContextLease, useReaderExplanation, useReaderNavigation, useReaderOcr,
   useReaderAnnotations, useReaderScreenshot, useReaderSearch, useReaderSave, useReaderSidebarLayout, useReaderPages,
   useReaderTranslation, useReaderDocument, useReaderSelection, useReaderMutations, useReaderPageTracking, useReaderScrollPreview,
   usePdfWheelZoom, usePdfViewportSize, useReaderIndexing, useReaderFormCommits, ReaderFormCommitProvider,
   clampPdfRectToBounds, movePdfNoteRectByMarker, noteMarkerViewportPosition, pdfRectToViewport, NativeViewport, readingViewportBounds,
-  readerToolbarModel, readerFloatingStatuses, readerNoticeStatuses, readerModeStatus, readerOverlayModel, readerSidebarPanels, textFidelityForScale,
+  readerToolbarModel, readerFloatingStatuses, readerNoticeStatuses, readerModeStatus, readerOverlayModel, readerSidebarPanels, sidebarSectionsForDocument, textFidelityForScale,
   navigateAgentRequest,
   type ReaderSelection,
   } from './viewer/index.js'
@@ -21,7 +21,8 @@ const formCommitIdentity = (sessionId: string, snapshot: WorkspaceSnapshot | nul
 export function Reader(props: ReaderProps) {
   const { api, t, settings, sessionId } = props
   const { tab } = props.useTabInfo()
-  const lifetime = readerLifetime(sessionId, tab.id, tab.signal, settings.historyCapacity)
+  const lifetime = useMemo(() => readerLifetime(sessionId, tab.id, tab.signal, settings.historyCapacity),
+    [sessionId, tab.id, tab.signal, settings.historyCapacity])
   const [error, setError] = useState('')
   const staleReaderError = useRef<string | null>(null)
   const [positionNotice, setPositionNotice] = useState('')
@@ -54,14 +55,14 @@ export function Reader(props: ReaderProps) {
       readerSelection.reset()
       screenshotCtl.reset()
       explanation.captureController.current?.abort()
-      translation.reset()
+      translation.reset(true)
       setDraggingPage(null)
       setMode('text')
       annotations.resetResource()
       staleReaderError.current = null
       setError('')
     },
-    onNativeOpened: () => { search.invalidateDocument(); views.current.clear() },
+    onNativeOpened: () => { views.current.clear() },
     onNativeReady: () => {
       const recovered = staleReaderError.current
       staleReaderError.current = null
@@ -75,11 +76,10 @@ export function Reader(props: ReaderProps) {
     unlock, cancelUnlock, retryUnlock, editPasswordPrompt, beginEditUnlock, cancelEditUnlock, unlockEditing,
     ownerSequence, documentReady, waitForReady } = documentState
   const protectedDocument = !!snapshot?.document.encrypted
+  const sidebarSnapshot = documentReady() ? snapshot : null
+  const sidebarView = sidebarViewForDocument(lifetime, sidebarSnapshot)
   const canEditProtectedAnnotations = snapshot?.document.annotationEditing === 'allowed'
-  const protectedSections = protectedDocument ? [
-    'pages', 'bookmarks', ...(canEditProtectedAnnotations ? ['annotations'] as const : []),
-    ...(snapshot.document.allowTextExtraction ? ['search'] as const : []),
-  ] as const : undefined
+  const sidebarSections = sidebarSectionsForDocument(snapshot?.document)
   const indexing = useReaderIndexing({ api: protectedDocument ? undefined : props.indexingApi,
     sessionId, documentId: protectedDocument ? undefined : snapshot?.id,
     signal: tab.signal, t, onError: notifyError })
@@ -176,8 +176,8 @@ export function Reader(props: ReaderProps) {
     resourceAddress: props.resourceAddress, visible: tab.visible })
   const { section: sidebarSection, expanded: sidebarExpanded,
     changeExpanded: changeSidebarExpanded, show: showSidebar } = sidebar
-  const translation = useReaderTranslation({ translation: props.translation, sessionId,
-    tabSignal: tab.signal, snapshot: protectedDocument ? null : snapshot, displayOwnerToken: displayOwner?.token ?? null,
+  const translation = useReaderTranslation({ translation: props.translation, sessionId, lifetime,
+    tabSignal: tab.signal, snapshot: protectedDocument ? null : sidebarSnapshot, displayOwnerToken: displayOwner?.token ?? null,
     ownerSequence, currentSnapshot: () => state.current.snapshot, selection,
     targetLanguage: settings.translationTargetLanguage, engine: settings.translationEngine,
     timeoutMs: settings.translationTimeoutMs, showSidebar: () => showSidebar('translation') })
@@ -192,7 +192,6 @@ export function Reader(props: ReaderProps) {
     navigation.persistOnUnmount()
     explanation.captureController.current?.abort()
     screenshotController.current?.abort()
-    search.cancel()
   }, [])
   useEffect(() => {
     if (!snapshot) return
@@ -200,7 +199,6 @@ export function Reader(props: ReaderProps) {
       annotations.resetContent()
       translation.reset()
       ocr.resetContent()
-      search.invalidateDocument()
       lifetime.position = undefined
     }
     lifetime.contentVersion = snapshot.contentVersion
@@ -212,7 +210,7 @@ export function Reader(props: ReaderProps) {
     screenshotCtl.reset()
     explanation.captureController.current?.abort()
   }, [snapshot?.revision, snapshot?.id])
-  const annotations = useReaderAnnotations({ snapshot, pdfAnnotations, selection, setSelection, setMode,
+  const annotations = useReaderAnnotations({ snapshot, pdfAnnotations, selection, setSelection, setMode, sidebarView, fileVisible: tab.visible,
     ownerSequence, operationLock, currentSnapshot: () => state.current.snapshot, change, t })
   const { color, setColor, selectedAnnotation, setSelectedAnnotation, selected, selectedNote,
     pendingNote, thread, setComment, annotationColor, colorPending,
@@ -263,6 +261,7 @@ export function Reader(props: ReaderProps) {
     onRevealPage: revealSelectionPage, onSelect: readerSelection.accept, onError: notifyError })
   nativeSelectionReset.current = nativeSelection
   const search = useReaderSearch({ document: pdf, pages: snapshot?.document.pages ?? [], ocrPages: visibleOcrPages,
+    lifetime, snapshot: sidebarSections.includes('search') ? sidebarSnapshot : null,
     tabSignal: tab.signal, onError: notifyError })
   const recognize = async (requestedRegion?: { page: number; rect: PdfRect }) => {
     if (!pdf || protectedDocument) return
@@ -452,6 +451,7 @@ export function Reader(props: ReaderProps) {
   usePdfViewportSize({ root: scrollRoot, size, onSize: setSize,
     ownerKey: `${snapshot?.id}:${snapshot?.contentVersion}:${fit}` })
   const sidebarPanels = readerSidebarPanels({ snapshot, pdf, annotations: annotationItems,
+    annotationView: sidebarView?.annotations, scrollPositions: sidebarView?.scrollPositions, activeSection: sidebar.visibleSection,
     selectedAnnotation, clearAnnotation, selectAnnotation,
     jump: (page, point) => { void jump(page, point) }, ocrTranscript: protectedDocument ? null : ocrTranscript,
     search, translation,
@@ -585,10 +585,11 @@ export function Reader(props: ReaderProps) {
       copyNativeSelection: hasTextSelection ? copyText : undefined,
     }}
     sidebar={{
-      activeSection: protectedSections && !protectedSections.some(section => section === sidebarSection) ? 'pages' : sidebarSection,
+      fileVisible: tab.visible, bookmarkView: sidebarView?.bookmarks, pageView: sidebarView?.pages,
+      activeSection: sidebarSection,
       onSectionChange: showSidebar, expanded: sidebarExpanded,
       onResizeActiveChange: setResizingSidebar, scrollPreview,
-      sections: protectedSections,
+      sections: sidebarSections,
       pdf, currentPage, pageInput, navigating, onPageInputChange: editPageInput,
       onPageInputSubmit: value => {
         const page = Number(value)

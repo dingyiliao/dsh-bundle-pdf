@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReaderDocument } from '../ports/reader-document.js'
-import { BookmarkPanel, type OutlineAccess } from './BookmarkPanel.js'
-import { PageThumbnailPanel } from './PageThumbnailPanel.js'
+import { BookmarkPanel, type BookmarkPanelViewState, type OutlineAccess } from './BookmarkPanel.js'
+import { PageThumbnailPanel, type PageThumbnailViewState } from './PageThumbnailPanel.js'
 import { readerPaneWidth } from '../rendering/reader-pane-layout.js'
 import { ToolbarTooltip } from './ToolbarTooltip.js'
 
@@ -13,6 +13,9 @@ export interface ReadingSidebarProps {
   sections?: readonly ReadingSidebarSection[]
   onSectionChange: (section: ReadingSidebarSection) => void
   expanded: boolean
+  fileVisible?: boolean
+  bookmarkView?: BookmarkPanelViewState
+  pageView?: PageThumbnailViewState
   onExpandedChange: (expanded: boolean) => void
   onResizeActiveChange?(active: boolean): void
   scrollPreview?: boolean
@@ -129,9 +132,10 @@ function PageNavigation({ pdf, currentPage, pageInput, navigating, onPageInputCh
 }
 
 /** A persistent panel keeps in-flight translation and results alive across section changes. */
-export function ReadingSidebar({ activeSection, onSectionChange, expanded, onExpandedChange, panels,
+export function ReadingSidebar({ activeSection: requestedSection, onSectionChange, expanded, onExpandedChange, panels, fileVisible = true, bookmarkView, pageView,
   sections = readingSidebarSections, pdf, currentPage, pageInput, navigating, onPageInputChange, onPageInputSubmit, onPageInputReset,
   onNavigatePage, onStepPage, onNavigateDestination, onResizeActiveChange, scrollPreview, outlineAccess, t }: ReadingSidebarProps) {
+  const activeSection = sections.includes(requestedSection) ? requestedSection : sections[0]
   const root = useRef<HTMLElement>(null)
   const divider = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<ReadingSidebarSection, HTMLButtonElement>())
@@ -254,9 +258,10 @@ export function ReadingSidebar({ activeSection, onSectionChange, expanded, onExp
         {sections.map(section => <div key={section} className="dsh-pdf-sidebar-panel"
           id={`${panelId}-${section}`} role="tabpanel" aria-labelledby={`${panelId}-tab-${section}`}
           hidden={activeSection !== section}>
-          {section === 'pages' ? <PageThumbnailPanel pdf={pdf} active={expanded && activeSection === section}
+          {section === 'pages' ? <PageThumbnailPanel pdf={pdf} active={expanded && activeSection === section} fileVisible={fileVisible} viewState={pageView}
             currentPage={currentPage} followCurrentPage={!scrollPreview} onNavigatePage={onNavigatePage} t={t} />
             : section === 'bookmarks' ? <BookmarkPanel pdf={pdf} active={expanded && activeSection === section}
+              fileVisible={fileVisible} viewState={bookmarkView}
               currentPage={currentPage} outlineAccess={outlineAccess} onNavigateDestination={onNavigateDestination} t={t} /> : panels[section]}
         </div>)}
       </div>

@@ -146,6 +146,40 @@ test('sidebar uses only the current document OCR transcript and shows search ori
   })
 })
 
+test('search and OCR restore independent scroll offsets for the displayed result after a remount', async () => {
+  await withPanel(async ({ window, container, render }) => {
+    Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { configurable: true, value: 180 })
+    const base = options()
+    const current: ReaderSidebarPanelsOptions = { ...base, scrollPositions: new WeakMap(),
+      search: { ...base.search, searched: true, hits: [{ page: 1, source: 'native', text: 'First hit' }] },
+      ocrTranscript: { result: { documentId: 'doc-1', page: 1, revision: 1, contentVersion: 'v1', text: 'Long transcript',
+        status: 'complete', source: { backendId: 'fixture', backendVersion: '1' }, geometry: { status: 'none' }, warnings: [] } } }
+    const viewport = () => container.querySelector<HTMLElement>('.dsh-pdf-panel-scroll')!
+    const scrollTo = (top: number) => {
+      viewport().scrollTop = top
+      viewport().dispatchEvent(new window.Event('scroll'))
+    }
+    await render(readerSidebarPanels({ ...current, activeSection: 'search' }).search)
+    scrollTo(310)
+    await render(readerSidebarPanels({ ...current, activeSection: null }).search)
+    scrollTo(0)
+    await render(null)
+    await render(readerSidebarPanels({ ...current, activeSection: 'ocr' }).ocr)
+    assert.equal(viewport().scrollTop, 0)
+    scrollTo(84)
+    await render(null)
+    await render(readerSidebarPanels({ ...current, activeSection: 'search', search: base.search }).search)
+    scrollTo(0)
+    await render(readerSidebarPanels({ ...current, activeSection: 'search' }).search)
+    assert.equal(viewport().scrollTop, 310, 'neither hidden nor empty search content overwrites the saved offset')
+    await render(readerSidebarPanels({ ...current, activeSection: 'search', search: { ...current.search,
+      hits: [{ page: 2, source: 'ocr', text: 'Another search' }] } }).search)
+    assert.equal(viewport().scrollTop, 0, 'a new result starts at the beginning')
+    await render(readerSidebarPanels({ ...current, activeSection: 'ocr' }).ocr)
+    assert.equal(viewport().scrollTop, 84)
+  })
+})
+
 test('search results and form route user actions to the Reader controllers', async () => {
   await withPanel(async ({ window, container, render }) => {
     const actions: string[] = []

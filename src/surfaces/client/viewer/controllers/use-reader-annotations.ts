@@ -9,6 +9,11 @@ import { createAnnotationThreadIndex, isReply, isStandaloneNote } from '../model
 const noAnnotations: PdfAnnotation[] = []
 const initialColor = '#ffff00'
 
+export interface AnnotationSelectionView {
+  selectedAnnotation?: string
+  openCard?: 'note' | 'comment'
+}
+
 function groupAnnotations(annotations: readonly PdfAnnotation[]): Map<number, PdfAnnotation[]> {
   const grouped = new Map<number, PdfAnnotation[]>()
   for (const annotation of annotations) {
@@ -22,6 +27,8 @@ function groupAnnotations(annotations: readonly PdfAnnotation[]): Map<number, Pd
 export interface ReaderAnnotationsOptions {
   snapshot: WorkspaceSnapshot | null
   pdfAnnotations: readonly PdfAnnotation[]
+  sidebarView?: AnnotationSelectionView
+  fileVisible?: boolean
   selection: ReaderSelection | null
   setSelection: Dispatch<SetStateAction<ReaderSelection | null>>
   setMode: Dispatch<SetStateAction<'text' | 'region' | 'note'>>
@@ -37,7 +44,12 @@ export function useReaderAnnotations(options: ReaderAnnotationsOptions) {
   const { snapshot, pdfAnnotations, selection, setSelection, setMode, ownerSequence,
     operationLock, currentSnapshot, change, t } = options
   const [color, setColor] = useState(initialColor)
-  const [selectedAnnotation, setSelectedAnnotation] = useState<string>()
+  const { sidebarView } = options
+  const [selectedAnnotation, setSelectedId] = useState<string | undefined>(sidebarView?.selectedAnnotation)
+  const setSelectedAnnotation = useCallback((id: string | undefined) => {
+    if (sidebarView) sidebarView.selectedAnnotation = id
+    setSelectedId(id)
+  }, [sidebarView])
   const selectedAnnotationRef = useRef(selectedAnnotation)
   selectedAnnotationRef.current = selectedAnnotation
   const [pendingAnnotations, setPendingAnnotations] = useState<PdfAnnotation[]>(noAnnotations)
@@ -76,6 +88,31 @@ export function useReaderAnnotations(options: ReaderAnnotationsOptions) {
   const supportsCommentReplies = !snapshot?.document.encrypted
   const thread = useMemo(() => selected && !isStandaloneNote(selected) ? threadIndex.thread(selected) : undefined,
     [selected, threadIndex])
+  useLayoutEffect(() => {
+    if (!sidebarView) return
+    setSelectedId(sidebarView.selectedAnnotation)
+    setNoteCardOpen(sidebarView.openCard === 'note')
+    setCommentCardOpen(sidebarView.openCard === 'comment')
+  }, [sidebarView])
+  useLayoutEffect(() => {
+    if (!sidebarView || sidebarView.selectedAnnotation !== selectedAnnotation) return
+    sidebarView.openCard = noteCardOpen && selectedNote ? 'note'
+      : commentCardOpen && thread?.comments.length ? 'comment' : undefined
+  }, [sidebarView, selectedAnnotation, selectedNote, noteCardOpen, commentCardOpen, thread])
+  // Returning to a selected annotation shows its committed note or comment thread.
+  useLayoutEffect(() => {
+    if (options.fileVisible !== false || !selected) return
+    if (noteMode === 'edit') {
+      setNoteText(selected.contents ?? '')
+      setNoteMode('read')
+    }
+    if (commentMode !== 'read') {
+      setComment('')
+      setEditingCommentId(undefined)
+      setCommentMode('read')
+      setCommentCardOpen(!!thread?.comments.length)
+    }
+  }, [options.fileVisible, selected, noteMode, commentMode, thread])
   const blockedCommentDeleteIds = useMemo(() => new Set(displayAnnotations.filter(isReply)
     .map(annotation => annotation.replyToId!)), [displayAnnotations])
   const editingComment = editingCommentId ? annotationsById.get(editingCommentId) : undefined
@@ -126,8 +163,10 @@ export function useReaderAnnotations(options: ReaderAnnotationsOptions) {
     if (!colorChanges.current.has(key)) setAnnotationColor(colorToHex(selected.color))
   }, [selected?.id, selected?.color?.join(',')])
   useEffect(() => {
-    if (selectedAnnotation && snapshot && !selected) setSelectedAnnotation(undefined)
-  }, [snapshot, selected, selectedAnnotation])
+    if (selectedAnnotation && snapshot && !selected && (!sidebarView || sidebarView.selectedAnnotation === selectedAnnotation)) {
+      setSelectedAnnotation(undefined)
+    }
+  }, [snapshot, selected, selectedAnnotation, sidebarView, setSelectedAnnotation])
   useEffect(() => {
     // Host draft edits are durable. Only a queued local color needs an unload guard.
     if (!colorPending) return
@@ -138,7 +177,7 @@ export function useReaderAnnotations(options: ReaderAnnotationsOptions) {
   useEffect(() => () => { if (colorTimer.current !== null) clearTimeout(colorTimer.current) }, [])
 
   const resetResource = () => {
-    setSelectedAnnotation(undefined)
+    setSelectedId(undefined)
     setPendingNote(null)
     setCommentCardOpen(false)
     setNoteCardOpen(false)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { TranslationError, type TranslationErrorCode, type TranslationRequest, type TranslationResult } from '../../../../engines/translation/sdk/index.js'
 import { translationSourceLanguage, translationTargetLanguages } from '../../../../shared/contracts.js'
-import { ScrollablePanel } from './ScrollablePanel.js'
+import { ScrollablePanel, type PanelScrollPositions } from './ScrollablePanel.js'
 import { TranslationLanguageMenu } from './TranslationLanguageMenu.js'
 import { ToolbarIcon } from './ToolbarIcon.js'
 
@@ -13,8 +13,10 @@ export interface TranslationPanelProps {
     selectionBefore?: string
     selectionAfter?: string
     sourceKind?: 'ocr'
+    panel?: { saved?: TranslationPanelState; sourceExpanded?: boolean }
   }
   engineName: string
+  scrollPositions?: PanelScrollPositions
   translate: (request: TranslationRequest) => Promise<TranslationResult>
   rememberTargetLanguage?: (language: string) => Promise<boolean>
   onClose: () => void
@@ -39,7 +41,10 @@ const errorKeys: Readonly<Record<TranslationErrorCode, string>> = {
 }
 
 interface PanelResult { value: TranslationResult; sourceText: string; sourceKind?: 'ocr' }
-type PanelStatus = 'loading' | 'complete' | 'cancelled' | 'error'
+type TranslationPanelState =
+  | { targetLanguage: string; status: 'complete'; result: PanelResult }
+  | { targetLanguage: string; status: 'error'; errorCode: TranslationErrorCode }
+  | { targetLanguage: string; status: 'loading' | 'cancelled' }
 
 function interpretationLabel(interpretation: NonNullable<TranslationResult['interpretation']>, t: (key: string) => string): string {
   const key = interpretation.kind === 'correction'
@@ -49,12 +54,14 @@ function interpretationLabel(interpretation: NonNullable<TranslationResult['inte
 }
 
 /** Clamp only the presentation; requests and copying always retain the captured selection. */
-function TranslationSourceText({ text, t }: { text: string; t: (key: string) => string }) {
+function TranslationSourceText({ selection, t }: { selection: TranslationPanelProps['selection']; t: (key: string) => string }) {
+  const { text, panel } = selection
   const textId = useId()
   const paragraph = useRef<HTMLParagraphElement>(null)
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(() => panel?.sourceExpanded ?? false)
   const [overflow, setOverflow] = useState(false)
 
+  useEffect(() => { setExpanded(panel?.sourceExpanded ?? false) }, [panel])
   useEffect(() => {
     const element = paragraph.current
     if (!element || expanded) return
@@ -68,7 +75,10 @@ function TranslationSourceText({ text, t }: { text: string; t: (key: string) => 
   return <>
     <p ref={paragraph} id={textId} className="dsh-pdf-translation-source-text" data-expanded={expanded} dir="auto">{text}</p>
     {(overflow || expanded) && <button type="button" className="dsh-pdf-translation-source-toggle"
-      aria-expanded={expanded} aria-controls={textId} onClick={() => setExpanded(value => !value)}>
+      aria-expanded={expanded} aria-controls={textId} onClick={() => {
+        if (panel) panel.sourceExpanded = !expanded
+        setExpanded(!expanded)
+      }}>
       {t(`reader.translation.${expanded ? 'collapseOriginal' : 'expandOriginal'}`)}
     </button>}
   </>
@@ -137,7 +147,8 @@ export function TranslationContent({ value, t }: {
 }
 
 /** An explicit, cancellable translation of the selection captured by the reader. */
-export function TranslationPanel({ selection, engineName, translate, rememberTargetLanguage, onClose, onReturnToSource, t }: TranslationPanelProps) {
+export function TranslationPanel({ selection, engineName, translate, rememberTargetLanguage, onClose, onReturnToSource,
+  scrollPositions, t }: TranslationPanelProps) {
   const callbacks = useRef({ translate, rememberTargetLanguage, onClose, onReturnToSource, t })
   callbacks.current = { translate, rememberTargetLanguage, onClose, onReturnToSource, t }
   const alive = useRef(false)
@@ -147,10 +158,11 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
   const preferenceGeneration = useRef(0)
   const latestResult = useRef<PanelResult>()
   const titleId = useId()
-  const [targetLanguage, setTargetLanguage] = useState(selection.targetLanguage)
-  const [status, setStatus] = useState<PanelStatus>('loading')
-  const [result, setResult] = useState<PanelResult>()
-  const [errorCode, setErrorCode] = useState<TranslationErrorCode>()
+  const [state, setState] = useState<TranslationPanelState>(() =>
+    selection.panel?.saved ?? { targetLanguage: selection.targetLanguage, status: 'loading' })
+  const { targetLanguage, status } = state
+  const result = state.status === 'complete' ? state.result : undefined
+  const errorCode = state.status === 'error' ? state.errorCode : undefined
   const [copyErrorKey, setCopyErrorKey] = useState<string>()
   const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied'>('idle')
   const [preferenceStatus, setPreferenceStatus] = useState<'idle' | 'saving' | 'failed'>('idle')
@@ -168,9 +180,7 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
     const controller = new AbortController()
     active.current = controller
     latestResult.current = undefined
-    setResult(undefined)
-    setStatus('loading')
-    setErrorCode(undefined)
+    setState({ targetLanguage: target, status: 'loading' })
     setCopyErrorKey(undefined)
     setCopyState('idle')
     const translateSelection = callbacks.current.translate
@@ -180,6 +190,11 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
     // StrictMode's first cleanup aborts this request before its microtask runs.
     void Promise.resolve().then(async () => {
       if (!current()) return
+      const publish = (next: TranslationPanelState) => {
+        if (source.panel) source.panel.saved = next
+        setState(next)
+      }
+      if (source.panel) source.panel.saved = { targetLanguage: target, status: 'loading' }
       try {
         const value = await translateSelection({
           text: source.text,
@@ -190,15 +205,14 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
         if (!current()) return
         const completed = { value, sourceText: source.text, sourceKind: source.sourceKind }
         latestResult.current = completed
-        setResult(completed)
-        setStatus('complete')
+        publish({ targetLanguage: target, status: 'complete', result: completed })
       } catch (cause) {
         if (!current()) return
         if (cause instanceof TranslationError && (cause.code === 'cancelled' || cause.code === 'stale-result')) {
-          setStatus('cancelled')
+          publish({ targetLanguage: target, status: 'cancelled' })
         } else {
-          setErrorCode(cause instanceof TranslationError ? cause.code : 'translation-failed')
-          setStatus('error')
+          const errorCode = cause instanceof TranslationError ? cause.code : 'translation-failed'
+          publish({ targetLanguage: target, status: 'error', errorCode })
         }
       } finally {
         if (active.current === controller) active.current = undefined
@@ -211,11 +225,18 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
     closeRequested.current = false
     preferenceGeneration.current++
     setPreferenceStatus('idle')
-    setTargetLanguage(selection.targetLanguage)
-    startTranslation(selection, selection.targetLanguage)
+    const saved = selection.panel?.saved
+    if (saved) {
+      latestResult.current = saved.status === 'complete' ? saved.result : undefined
+      setState(saved)
+    } else startTranslation(selection, selection.targetLanguage)
     return () => {
       alive.current = false
       invalidate()
+      // A started request was interrupted by unmount; let the user retry on return.
+      if (selection.panel?.saved?.status === 'loading') {
+        selection.panel.saved = { targetLanguage: selection.panel.saved.targetLanguage, status: 'cancelled' }
+      }
     }
   }, [selection, invalidate, startTranslation])
 
@@ -228,13 +249,13 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
 
   const cancel = () => {
     invalidate()
-    setStatus('cancelled')
-    setErrorCode(undefined)
+    const next = { targetLanguage, status: 'cancelled' } as const
+    if (selection.panel) selection.panel.saved = next
+    setState(next)
   }
 
   const changeTargetLanguage = (language: string) => {
     if (language === targetLanguage) return
-    setTargetLanguage(language)
     startTranslation(selection, language)
     const generation = ++preferenceGeneration.current
     setPreferenceStatus('saving')
@@ -289,6 +310,7 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
   const loading = status === 'loading'
 
   return <ScrollablePanel className="dsh-pdf-translation-panel" verticalLabel={t('reader.verticalScroll')}
+    scrollPositions={scrollPositions} scrollContent={result}
     horizontalLabel={t('reader.horizontalScroll')} title={label(selection.sourceKind === 'ocr' ? 'ocrTitle' : 'title')} titleId={titleId}
     actions={<>
       {onReturnToSource && <button type="button" aria-label={label('backToOcr')} title={label('backToOcr')}
@@ -308,7 +330,7 @@ export function TranslationPanel({ selection, engineName, translate, rememberTar
     <section className="dsh-pdf-translation-content" aria-labelledby={titleId}>
       <div className="dsh-pdf-translation-source">
         <span className="dsh-pdf-translation-source-label">{label(selection.sourceKind === 'ocr' ? 'ocrOriginal' : 'original')}</span>
-        <TranslationSourceText key={selection.text} text={selection.text} t={t} />
+        <TranslationSourceText key={selection.text} selection={selection} t={t} />
         <p className="dsh-pdf-translation-meta">{label('sourcePages').replace('{pages}', pages)}</p>
       </div>
       <div className="dsh-pdf-translation-result-header">

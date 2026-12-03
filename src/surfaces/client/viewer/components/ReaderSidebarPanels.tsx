@@ -6,21 +6,32 @@ import type { useReaderOcr } from '../controllers/use-reader-ocr.js'
 import type { useReaderSearch } from '../controllers/use-reader-search.js'
 import type { useReaderTranslation } from '../controllers/use-reader-translation.js'
 import type { ReaderIndexingControl } from '../controllers/use-reader-indexing.js'
-import { AnnotationList } from './AnnotationList.js'
+import { AnnotationList, type AnnotationListViewState } from './AnnotationList.js'
 import { OcrTranscriptPanel } from './OcrTranscriptPanel.js'
-import { ScrollablePanel } from './ScrollablePanel.js'
+import { ScrollablePanel, type PanelScrollPositions } from './ScrollablePanel.js'
 import { TranslationPanel } from './TranslationPanel.js'
 import { DocumentIndexSettings } from './DocumentIndexSettings.js'
+import { readingSidebarSections, type ReadingSidebarSection } from './ReadingSidebar.js'
 
 type OcrTranscript = ReturnType<typeof useReaderOcr>['ocrTranscript']
 type Search = ReturnType<typeof useReaderSearch>
 type Translation = ReturnType<typeof useReaderTranslation>
+
+export function sidebarSectionsForDocument(document?: WorkspaceSnapshot['document']): readonly ReadingSidebarSection[] {
+  if (!document?.encrypted) return readingSidebarSections
+  return readingSidebarSections.filter(section => section === 'pages' || section === 'bookmarks'
+    || section === 'annotations' && document.annotationEditing === 'allowed'
+    || section === 'search' && document.allowTextExtraction)
+}
 
 export interface ReaderSidebarPanelsOptions {
   snapshot: WorkspaceSnapshot | null
   pdf: NativeDocument | null
   annotations: PdfAnnotation[]
   selectedAnnotation?: string
+  annotationView?: AnnotationListViewState
+  activeSection?: ReadingSidebarSection | null
+  scrollPositions?: PanelScrollPositions
   clearAnnotation(): void
   selectAnnotation(id: string): void
   jump(page: number, point?: { x?: number; y?: number }): void
@@ -43,20 +54,24 @@ export function readerSidebarPanels(options: ReaderSidebarPanelsOptions) {
   const activeTranscript = snapshot && ocrTranscript
     && ocrTranscript.result.documentId === snapshot.id
     && ocrTranscript.result.contentVersion === snapshot.contentVersion ? ocrTranscript : null
+  const active = (section: ReadingSidebarSection) => options.activeSection === undefined || options.activeSection === section
   return {
     annotations: <AnnotationList key={`${snapshot?.id ?? 'none'}:${snapshot?.reader.bytesHash ?? 'none'}`}
         annotations={annotations} selectedId={selectedAnnotation} pdf={pdf} t={t}
+        viewState={options.annotationView} active={active('annotations')}
         onDeselect={clearAnnotation}
         onSelect={annotation => { selectAnnotation(annotation.id)
           jump(annotation.page, annotation.rect ? { x: annotation.rect[0], y: annotation.rect[3] } : {}) }} />,
     ocr: <ScrollablePanel className="dsh-pdf-ocr-scroll" verticalLabel={t('reader.verticalScroll')} horizontalLabel={t('reader.horizontalScroll')}
-      title={t('reader.sidebar.ocr')}>
+      title={t('reader.sidebar.ocr')} scrollPositions={active('ocr') ? options.scrollPositions : undefined}
+      scrollContent={activeTranscript?.result.text ? activeTranscript.result : undefined}>
       <OcrTranscriptPanel result={activeTranscript?.result ?? null} region={!!activeTranscript?.region} t={t}
         onTranslate={activeTranscript && activeTranscript.result.revision === snapshot?.revision
           ? range => { translation.beginOcr(activeTranscript.result, range) } : undefined} />
     </ScrollablePanel>,
     search: <ScrollablePanel className="dsh-pdf-search-panel" verticalLabel={t('reader.verticalScroll')} horizontalLabel={t('reader.horizontalScroll')}
-      title={t('reader.search')}>
+      title={t('reader.search')} scrollPositions={active('search') ? options.scrollPositions : undefined}
+      scrollContent={search.hits[0]}>
       <form onSubmit={event => { event.preventDefault(); void search.run() }}>
         <input aria-label={t('reader.search')} placeholder={t('reader.searchPlaceholder')}
           value={search.query} onChange={event => search.setQuery(event.target.value)} />
@@ -75,6 +90,7 @@ export function readerSidebarPanels(options: ReaderSidebarPanelsOptions) {
       </button>)}
     </ScrollablePanel>,
     translation: translation.selection ? <TranslationPanel selection={translation.selection} translate={translation.translate}
+      scrollPositions={active('translation') ? options.scrollPositions : undefined}
       rememberTargetLanguage={rememberTargetLanguage} onClose={translation.close} t={t}
       onReturnToSource={translation.selection.sourceKind === 'ocr' ? options.onReturnToOcr : undefined}
       engineName={translationEngine === 'dsh-model' ? t('reader.translationDshModel')

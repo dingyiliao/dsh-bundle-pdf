@@ -114,7 +114,9 @@ function View({ name, sessionId, documentId }: { name: string; sessionId: string
     async links() { return [] }, async text() { return { lang: null, styles: {}, items: [] } },
     async tile() { throw new Error('Indexing controls fixture does not render native PDF tiles') },
   })
-  const search = useReaderSearch({ document: pdf.current, pages: [], ocrPages: new Map(), tabSignal: lifetime.signal,
+  const searchLifetime = useRef({})
+  const search = useReaderSearch({ document: pdf.current, snapshot, lifetime: searchLifetime.current,
+    pages: [], ocrPages: new Map(), tabSignal: lifetime.signal,
     onError(error) { errors.push(String(error)) } })
   const panels = readerSidebarPanels({ snapshot, pdf: pdf.current, annotations: [], clearAnnotation() {}, selectAnnotation() {},
     jump() {}, ocrTranscript: null, search, indexing: indexing.control,

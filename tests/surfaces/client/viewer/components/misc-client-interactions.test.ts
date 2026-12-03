@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import React, { act } from 'react'
 import { AnnotationColorBar } from '../../../../../src/surfaces/client/viewer/components/AnnotationColorBar.tsx'
-import { AnnotationList } from '../../../../../src/surfaces/client/viewer/components/AnnotationList.tsx'
+import { AnnotationList, type AnnotationListViewState } from '../../../../../src/surfaces/client/viewer/components/AnnotationList.tsx'
 import { BookmarkPanel } from '../../../../../src/surfaces/client/viewer/components/BookmarkPanel.tsx'
 import { ExplanationQuestionEditor } from '../../../../../src/surfaces/client/viewer/components/ExplanationQuestionEditor.tsx'
 import { FloatingToolbar } from '../../../../../src/surfaces/client/viewer/components/FloatingToolbar.tsx'
@@ -689,6 +689,29 @@ test('annotation previews cancel their shared page text request after the final 
     assert.equal(textSignal.aborted, false)
     await render(React.createElement('div'))
     assert.equal(textSignal.aborted, true)
+  })
+})
+
+test('annotation filters and list positions follow each open file when its body remounts', async () => {
+  await withDom(async (dom, container, render) => {
+    const first: AnnotationListViewState = {}, second: AnnotationListViewState = {}
+    const marks = [{ id: 'note', page: 1, subtype: 'Text', flags: 4, contents: 'A note', supported: true, editable: true }]
+    const open = (viewState: AnnotationListViewState) => render(React.createElement(AnnotationList, {
+      viewState, annotations: marks, pdf: null, onSelect() {}, onDeselect() {}, t,
+    }))
+    const filter = () => container.querySelector('select')!
+    const scroll = () => container.querySelector<HTMLElement>('.dsh-pdf-panel-scroll')!
+    await open(first)
+    await act(async () => { filter().value = 'Text'; filter().dispatchEvent(new dom.Event('change', { bubbles: true })) })
+    await act(async () => { scroll().scrollTop = 27; scroll().dispatchEvent(new dom.Event('scroll')) })
+    await render(React.createElement('div'))
+    await open(second)
+    assert.equal(filter().value, 'all')
+    assert.equal(scroll().scrollTop, 0)
+    await render(React.createElement('div'))
+    await open(first)
+    assert.equal(filter().value, 'Text')
+    assert.equal(scroll().scrollTop, 27)
   })
 })
 

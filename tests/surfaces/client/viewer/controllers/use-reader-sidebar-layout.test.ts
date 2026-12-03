@@ -38,6 +38,8 @@ test('each PDF keeps its own sidebar section and expansion across file switches'
   try {
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: firstFile })))
     assert.equal(state?.expanded, true)
+    await act(async () => { width = 0; resize() })
+    assert.equal(state?.expanded, true, 'an unmeasurable file tab preserves its layout')
     await act(async () => { width = 759; resize() })
     assert.equal(state?.expanded, false)
     await act(async () => { width = 760; resize() })

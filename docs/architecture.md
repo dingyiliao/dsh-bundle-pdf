@@ -136,7 +136,7 @@ SQLite 保存完整内容、向量和逐页检查点，内存只保留有界热�
 | 所有者 | 状态及结束规则 |
 | --- | --- |
 | React 可见视图 | DOM、画布、测量和临时弹层；隐藏/卸载释放显示任务，不等于关闭逻辑文档 |
-| 标签 occurrence | 返回栈、阅读位置及临时识别结果；以 `tab.id` 和其取消信号区分同 ID 的不同实例 |
+| 文件标签实例 | 持有返回栈、阅读位置、侧栏浏览状态，以及当前搜索、翻译和 OCR 的结果。Reader 重建后按文档身份和内容版本恢复，标签关闭时通过 `tab.signal` 释放 |
 | 工作副本登记表 | `WorkingCopyRecord`、UI 具名引用、模型所有权和内部操作 pin；普通文档最后一个 owner 离开后可回收驻留 baseline/native 资源并保留操作集，受保护文档的 Host 内存凭据与未持久化操作随最后 owner 释放 |
 | 单次异步任务 | 独立取消、序号与期望版本；身份失效或 baseline/content fence 变化后丢弃迟到结果，不能复活已释放的引用 |
 | Native ref | `NativeBaselineRef.generation` 绑定 worker；代次过期的 close 是 no-op，不通过 stale ID 拉起替代 worker |

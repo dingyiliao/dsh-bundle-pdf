@@ -44,9 +44,15 @@ function PageThumbnail({ pdf, pageNumber, t }: { pdf: ReaderDocument; pageNumber
   </span>
 }
 
-export function PageThumbnailPanel({ pdf, active, currentPage, followCurrentPage = true, onNavigatePage, t }: {
+export interface PageThumbnailViewState {
+  position?: { firstPage: number; offset: number; readingPage: number }
+}
+
+export function PageThumbnailPanel({ pdf, active, fileVisible = true, viewState, currentPage, followCurrentPage = true, onNavigatePage, t }: {
   pdf: ReaderDocument | null
   active: boolean
+  fileVisible?: boolean
+  viewState?: PageThumbnailViewState
   currentPage: number
   followCurrentPage?: boolean
   onNavigatePage(page: number): void
@@ -55,35 +61,67 @@ export function PageThumbnailPanel({ pdf, active, currentPage, followCurrentPage
   const count = pdf?.numPages ?? 0
   const [columns, setColumns] = useState(2)
   const rowCount = Math.ceil(count / columns)
-  const { root, start, end, scrollToRow, totalHeight } = useVirtualRows(rowCount, rowHeight, active, 1)
-  const previousDocument = useRef<ReaderDocument | null>(null)
+  const visible = active && fileVisible
+  const { root, start, end, scrollToRow, totalHeight } = useVirtualRows(rowCount, rowHeight, visible, 1)
+  const measuredColumns = useRef(columns)
+  const previous = useRef<{ pdf: ReaderDocument; view?: PageThumbnailViewState; columns: number }>()
+  const resume = useRef<{ initialPage: number; readingPage: number }>()
 
   useLayoutEffect(() => {
     const element = root.current
-    if (!active || !element) return
+    if (!visible || !element) return
     const update = () => {
       const style = getComputedStyle(element)
       const horizontalPadding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
-      setColumns(thumbnailColumnCount(Math.max(0, element.clientWidth - horizontalPadding)))
+      measuredColumns.current = thumbnailColumnCount(Math.max(0, element.clientWidth - horizontalPadding))
+      setColumns(measuredColumns.current)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)
     update()
     return () => { observer.disconnect() }
-  }, [active, root])
+  }, [visible, root])
 
   useLayoutEffect(() => {
-    if (!active || !pdf || !followCurrentPage) return
-    const currentRow = Math.floor((currentPage - 1) / columns)
-    if (previousDocument.current !== pdf) {
-      previousDocument.current = pdf
-      scrollToRow(Math.max(0, currentRow))
-    } else scrollToRow(Math.max(0, currentRow), true)
-  }, [active, pdf, currentPage, columns, scrollToRow, followCurrentPage])
+    if (!fileVisible || !pdf) {
+      previous.current = undefined
+      return
+    }
+    if (!active) {
+      // Reopening the Pages section within a file follows the current reading page.
+      if (viewState) delete viewState.position
+      resume.current = undefined
+      return
+    }
+    if (!root.current || measuredColumns.current !== columns) return
+    const opening = previous.current?.pdf !== pdf || previous.current?.view !== viewState
+    const reflow = previous.current?.columns !== columns
+    previous.current = { pdf, view: viewState, columns }
+    const position = viewState?.position
+    if (opening) resume.current = position && position.readingPage !== currentPage
+      ? { initialPage: currentPage, readingPage: position.readingPage } : undefined
+    if (position && (opening || reflow)) {
+      const row = Math.floor((Math.min(position.firstPage, count) - 1) / columns)
+      root.current.scrollTop = Math.max(0, row * rowHeight + position.offset)
+      return
+    }
+    if (!followCurrentPage) return
+    if (currentPage === resume.current?.initialPage) return
+    const resumed = currentPage === resume.current?.readingPage
+    resume.current = undefined
+    if (position) position.readingPage = currentPage
+    // A remounted Reader briefly displays page 1 before navigation restores its page.
+    if (!resumed) scrollToRow(Math.max(0, Math.floor((currentPage - 1) / columns)), !opening)
+  }, [fileVisible, active, pdf, currentPage, columns, count, root, scrollToRow, followCurrentPage, viewState])
 
   return <ScrollablePanel ref={root} className="dsh-pdf-thumbnail-panel" title={t('reader.sidebar.pages')}
     verticalLabel={t('reader.verticalScroll')} horizontalLabel={t('reader.horizontalScroll')}
-    scrollProps={{ className: 'dsh-pdf-thumbnail-scroll', 'aria-label': t('reader.sidebar.pages') }}>
+    scrollProps={{ className: 'dsh-pdf-thumbnail-scroll', 'aria-label': t('reader.sidebar.pages'), onScroll: event => {
+      if (!visible || !viewState || !pdf) return
+      const top = Math.max(0, event.currentTarget.scrollTop)
+      viewState.position = { firstPage: Math.floor(top / rowHeight) * columns + 1, offset: top % rowHeight,
+        readingPage: resume.current?.readingPage ?? currentPage }
+    } }}>
     {pdf ? <>
       <div className="dsh-pdf-thumbnail-virtual" style={{ height: totalHeight }}>
         {Array.from({ length: end - start }, (_, offset) => {

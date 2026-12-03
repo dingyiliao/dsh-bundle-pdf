@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { currentOutlineKey, outlineAncestorKeys } from '../model/bookmark-current.js'
 import { outlineDrop, type OutlinePlacement } from '../model/outline-editing.js'
 import type { ReaderDocument, ReaderOutlineItem } from '../ports/reader-document.js'
@@ -11,6 +11,14 @@ import { ScrollablePanel } from './ScrollablePanel.js'
 
 export type { OutlineAccess } from '../ports/outline.js'
 
+export interface BookmarkPanelViewState {
+  expanded?: ReadonlySet<string>
+  revealed?: boolean
+  scrollTop?: number
+  scrollLeft?: number
+}
+
+const emptyExpansion: ReadonlySet<string> = new Set()
 const rowHeight = 36
 function outlineRows(items: readonly ReaderOutlineItem[], expanded?: ReadonlySet<string>): OutlineRow[] {
   const result: OutlineRow[] = []
@@ -41,21 +49,27 @@ function withNewBookmark(items: readonly ReaderOutlineItem[], draft?: OutlineNam
   return insert(items)
 }
 
-export function BookmarkPanel({ pdf, active, currentPage, outlineAccess, onNavigateDestination, t }: {
+export function BookmarkPanel({ pdf, active, fileVisible = true, viewState, currentPage, outlineAccess, onNavigateDestination, t }: {
   pdf: ReaderDocument | null; active: boolean; currentPage: number
+  fileVisible?: boolean; viewState?: BookmarkPanelViewState
   outlineAccess?: OutlineAccess
   onNavigateDestination(destination: unknown): void; t(key: string): string
 }) {
   const [loaded, setLoaded] = useState<{ pdf: ReaderDocument; revision?: number; items: ReaderOutlineItem[] | null; error?: string }>()
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const view = useMemo<BookmarkPanelViewState>(() => viewState ?? {}, [viewState, pdf])
+  const expanded = view.expanded ?? emptyExpansion
+  const [, rerender] = useReducer((value: number) => value + 1, 0)
+  const setExpanded = (update: (previous: ReadonlySet<string>) => ReadonlySet<string>) => {
+    view.expanded = update(view.expanded ?? emptyExpansion)
+    rerender()
+  }
   const [drag, setDrag] = useState<{ id: string; revision: number }>()
   const [dropTarget, setDropTarget] = useState<{ id: string; placement: OutlinePlacement }>()
-  const revealed = useRef(false)
   const pendingReveal = useRef<string>()
   const pendingRevision = useRef<number>()
   const focusAfterReveal = useRef(false)
   const addButton = useRef<HTMLButtonElement>(null)
-  const editing = useOutlineEditing(outlineAccess, currentPage, t)
+  const editing = useOutlineEditing(outlineAccess, currentPage, t, fileVisible)
   const outline = loaded?.pdf === pdf ? loaded : undefined
   const allRows = useMemo(() => outlineRows(outline?.items ?? []), [outline?.items])
   const rows = useMemo(() => outlineRows(withNewBookmark(outline?.items ?? [], editing.editor), expanded), [outline?.items, editing.editor, expanded])
@@ -70,18 +84,22 @@ export function BookmarkPanel({ pdf, active, currentPage, outlineAccess, onNavig
     if (dropTarget.placement === 'after') while (rows[index + 1] && rows[index + 1]!.depth > depth) index++
     return { key: rows[index]!.key, placement: dropTarget.placement }
   }, [rows, dropTarget])
-  const { root, start, end, scrollToRow, totalHeight } = useVirtualRows(rows.length, rowHeight, active)
+  const shown = active && fileVisible
+  const { root, start, end, scrollToRow, totalHeight } = useVirtualRows(rows.length, rowHeight, shown)
 
   useEffect(() => {
-    setExpanded(new Set()); setLoaded(undefined); revealed.current = false
+    setLoaded(undefined)
     pendingReveal.current = undefined; pendingRevision.current = undefined; focusAfterReveal.current = false
     setDrag(undefined); setDropTarget(undefined)
-  }, [pdf])
+  }, [pdf, view])
   useEffect(() => {
-    if (!active) { editing.closePopup(); setDrag(undefined); setDropTarget(undefined) }
-  }, [active])
+    if (!shown) { editing.closePopup(); setDrag(undefined); setDropTarget(undefined) }
+    if (!fileVisible) {
+      pendingReveal.current = undefined; pendingRevision.current = undefined; focusAfterReveal.current = false
+    }
+  }, [shown, fileVisible])
   useEffect(() => {
-    if (!active || !pdf || loaded?.pdf === pdf && loaded.revision === outlineAccess?.revision) return
+    if (!shown || !pdf || loaded?.pdf === pdf && loaded.revision === outlineAccess?.revision) return
     let cancelled = false
     void pdf.getOutline().then(items => {
       if (!cancelled) setLoaded({ pdf, revision: outlineAccess?.revision, items })
@@ -89,19 +107,26 @@ export function BookmarkPanel({ pdf, active, currentPage, outlineAccess, onNavig
       if (!cancelled) setLoaded({ pdf, revision: outlineAccess?.revision, items: null, error: error instanceof Error ? error.message : String(error) })
     })
     return () => { cancelled = true }
-  }, [active, pdf, loaded, outlineAccess?.revision])
+  }, [shown, pdf, loaded, outlineAccess?.revision])
+  const hasOutline = !!outline?.items
+  useLayoutEffect(() => {
+    if (!shown || !hasOutline || !root.current) return
+    root.current.scrollTop = view.scrollTop ?? 0
+    root.current.scrollLeft = view.scrollLeft ?? 0
+  }, [shown, hasOutline, view, root])
   useEffect(() => {
-    if (!active) { revealed.current = false; return }
-    if (!outline?.items || revealed.current) return
-    revealed.current = true
+    if (!fileVisible) return
+    if (!active) { view.revealed = false; return }
+    if (!outline?.items || view.revealed) return
+    view.revealed = true
     if (!currentPath || !currentKey) return
     pendingReveal.current = currentKey
     const ancestors = new Set(outlineAncestorKeys(currentPath))
     setExpanded(previous => new Set([...previous, ...allRows.filter(row => ancestors.has(row.path)).map(row => row.key)]))
-  }, [active, outline?.items, currentPath, currentKey, allRows])
+  }, [active, fileVisible, view, outline?.items, currentPath, currentKey, allRows])
   useEffect(() => {
     const key = pendingReveal.current
-    if (!active || !key) return
+    if (!shown || !key) return
     if (pendingRevision.current !== undefined && (outline?.revision ?? -1) < pendingRevision.current) return
     const index = rows.findIndex(row => row.key === key)
     if (index < 0) return
@@ -110,7 +135,7 @@ export function BookmarkPanel({ pdf, active, currentPage, outlineAccess, onNavig
       if (row.dataset.outlineId === key) { row.focus(); focusAfterReveal.current = false }
     })
     if (!focusAfterReveal.current) { pendingReveal.current = undefined; pendingRevision.current = undefined }
-  }, [active, rows, scrollToRow, start, end, outline?.revision])
+  }, [shown, rows, scrollToRow, start, end, outline?.revision])
 
   const toggle = (key: string) => setExpanded(previous => {
     const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next
@@ -157,6 +182,11 @@ export function BookmarkPanel({ pdf, active, currentPage, outlineAccess, onNavig
       </div>}
     </>}
     scrollProps={{ className: 'dsh-pdf-bookmark-scroll', role: 'tree', 'aria-label': t('reader.sidebar.bookmarks'),
+      onScroll: event => {
+        if (!shown || !hasOutline) return
+        view.scrollTop = event.currentTarget.scrollTop
+        view.scrollLeft = event.currentTarget.scrollLeft
+      },
       onDragOver: event => {
         if (!drag || !root.current) return
         const bounds = root.current.getBoundingClientRect()
@@ -207,7 +237,7 @@ export function BookmarkPanel({ pdf, active, currentPage, outlineAccess, onNavig
                 }} t={t} />)}
             </div>
           </>}
-    {active && editing.popup && outlineAccess && <OutlineActions key={`${editing.popup.id}:${editing.popup.kind}`} editing={editing}
+    {shown && editing.popup && outlineAccess && <OutlineActions key={`${editing.popup.id}:${editing.popup.kind}`} editing={editing}
       access={outlineAccess} currentPage={currentPage} pageCount={pdf?.numPages ?? 0} onCreate={beginCreate} onMoved={reveal} t={t} />}
   </ScrollablePanel>
 }

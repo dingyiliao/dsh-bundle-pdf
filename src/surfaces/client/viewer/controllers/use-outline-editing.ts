@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PdfOutlineOperation } from '../../../../shared/pdf-types.js'
 import type { OutlineAccess } from '../ports/outline.js'
 import { outlineDrop, outlineKeyboardMove, outlineLocations, type OutlinePlacement } from '../model/outline-editing.js'
@@ -14,34 +14,36 @@ export interface OutlineNameEdit {
 }
 export interface OutlinePopup { id: string; kind: 'menu' | 'target' | 'delete'; anchor: HTMLElement; revision: number }
 
-export function useOutlineEditing(access: OutlineAccess | undefined, currentPage: number, t: (key: string) => string) {
+export function useOutlineEditing(access: OutlineAccess | undefined, currentPage: number, t: (key: string) => string, fileVisible: boolean) {
   const [editor, setEditor] = useState<OutlineNameEdit>()
   const [popup, setPopup] = useState<OutlinePopup>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const lock = useRef(false)
-  const latest = useRef(access)
-  latest.current = access
+  const editSession = useRef(0)
   const locations = useMemo(() => outlineLocations(access?.items ?? []), [access?.items])
   const editable = !!access?.editable && !access.readOnlyReason && !!access.items
   const busy = pending || !!access?.busy
 
-  useEffect(() => { setEditor(undefined); setPopup(undefined); setError('') }, [access?.documentId])
+  useLayoutEffect(() => {
+    setEditor(undefined); setPopup(undefined); setError('')
+    return () => { editSession.current++ }
+  }, [access?.documentId, fileVisible])
 
   const change = async (operations: PdfOutlineOperation[], revision = access?.revision): Promise<boolean> => {
-    if (!access || !editable || busy || lock.current || revision === undefined) return false
-    const documentId = access.documentId
+    if (!fileVisible || !access || !editable || busy || lock.current || revision === undefined) return false
+    const session = editSession.current
     if (revision !== access.revision) { setError(t('reader.sidebar.outlineChanged')); return false }
     lock.current = true
     setPending(true)
     setError('')
     try {
       const success = await access.change(operations, revision)
-      if (latest.current?.documentId !== documentId) return false
+      if (editSession.current !== session) return false
       if (!success) setError(t('reader.sidebar.outlineChangeFailed'))
       return success
     } catch (cause) {
-      if (latest.current?.documentId === documentId) setError(cause instanceof Error ? cause.message : String(cause))
+      if (editSession.current === session) setError(cause instanceof Error ? cause.message : String(cause))
       return false
     } finally { lock.current = false; setPending(false) }
   }

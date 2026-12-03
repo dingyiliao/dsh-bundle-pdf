@@ -1,6 +1,6 @@
 export { ReaderSearchController, type ReaderSearchHit, type ReaderSearchRequest } from './controllers/search-controller.js'
 export { readerLocales } from './locales.js'
-export { readerLifetime, type ReaderLifetime, type OcrPage, type OcrTranscript } from './controllers/reader-lifetime.js'
+export { readerLifetime, sidebarViewForDocument, type ReaderLifetime, type OcrPage, type OcrTranscript } from './controllers/reader-lifetime.js'
 export type { ReaderDocument, ReaderPage as ReaderPagePort, ReaderRenderTask, ReaderRenderOptions,
   ReaderOutlineItem, ReaderAnnotation } from './ports/reader-document.js'
 export type { HostOcrApi, HostOcrAvailability, HostOcrRecognition } from './ports/ocr.js'
@@ -31,7 +31,7 @@ export { ReaderCommentEditor, type ReaderCommentEditorProps } from './components
 export { ReaderNoteEditor, type ReaderNoteEditorProps } from './components/ReaderNoteEditor.js'
 export { ReaderSelectionBar, ReaderAnnotationBar,
   type ReaderSelectionBarProps, type ReaderAnnotationBarProps } from './components/ReaderContextBars.js'
-export { readerSidebarPanels, type ReaderSidebarPanelsOptions } from './components/ReaderSidebarPanels.js'
+export { readerSidebarPanels, sidebarSectionsForDocument, type ReaderSidebarPanelsOptions } from './components/ReaderSidebarPanels.js'
 export { readerPageScale, captureReaderPosition, resolvePdfDestination, type ReaderViewportState } from './controllers/navigation-position.js'
 export { useReaderNavigation, type ReaderNavigationOptions } from './controllers/use-reader-navigation.js'
 export { navigateAgentRequest, textTargetPosition, type ReaderNavigationGuard } from './controllers/agent-text-navigation.js'

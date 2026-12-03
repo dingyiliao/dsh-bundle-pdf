@@ -21,6 +21,7 @@ function assertOriginal(container: HTMLElement, text: string) {
 async function withPanel(translate: TranslationPanelProps['translate'], run: (fixture: {
   container: HTMLElement; dom: Window & typeof globalThis; props: TranslationPanelProps;
   render(props: TranslationPanelProps): Promise<void>; button(text: string): HTMLButtonElement;
+  detach(): Promise<void>
   resize(): Promise<void>
 }) => Promise<void>, sourceText = 'subtrac', sourceLayout?: { clientHeight: number; scrollHeight: number }) {
   const { dom, restore: restoreDom, install: installDom } = createDom('<html><body><div id="root"></div></body></html>', { globals: [] })
@@ -42,12 +43,13 @@ async function withPanel(translate: TranslationPanelProps['translate'], run: (fi
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id), IS_REACT_ACT_ENVIRONMENT: true }
   installDom(values)
   const container = dom.document.getElementById('root')!, root = createRoot(container)
-  const props: TranslationPanelProps = { selection: { text: sourceText, pages: [1], targetLanguage: 'zh' },
+  const props: TranslationPanelProps = { selection: { text: sourceText, pages: [1], targetLanguage: 'zh', panel: {} },
     engineName: 'Fixture', translate, rememberTargetLanguage: async () => true, onClose() {}, t }
   const render = async (value: TranslationPanelProps) => { await act(async () => { root.render(React.createElement(TranslationPanel, value)) }) }
   try {
     await render(props)
     await run({ container, dom, props, render,
+      async detach() { await act(async () => root.render(null)) },
       async resize() { await act(async () => { for (const callback of resizeObservers) callback([], {} as ResizeObserver) }) },
       button(text) {
       const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(element => element.textContent === text)
@@ -60,6 +62,52 @@ async function withPanel(translate: TranslationPanelProps['translate'], run: (fi
 
   }
 }
+
+test('returning to an open PDF restores its original, target and completed translation without another request', async () => {
+  const requests: TranslationRequest[] = []
+  await withPanel(async request => {
+    requests.push(request)
+    return result(`Result in ${request.targetLanguage}`)
+  }, async f => {
+    const props = { ...f.props, scrollPositions: new WeakMap() }
+    await f.render(props)
+    await act(async () => { f.button('French').click() })
+    const viewport = () => f.container.querySelector<HTMLElement>('.dsh-pdf-panel-scroll')!
+    Object.defineProperty(f.dom.HTMLElement.prototype, 'clientHeight', { configurable: true, value: 160 })
+    await f.resize()
+    viewport().scrollTop = 270
+    viewport().dispatchEvent(new f.dom.Event('scroll'))
+    await f.detach()
+    await f.render(props)
+    assertOriginal(f.container, 'subtrac')
+    assert.match(f.container.textContent ?? '', /Result in fr/)
+    assert.equal(f.button('French').getAttribute('aria-pressed'), 'true')
+    assert.equal(viewport().scrollTop, 270)
+    assert.equal(requests.length, 2)
+  })
+})
+
+test('a restored translation failure or interrupted request offers Retry without starting background work', async () => {
+  const requests: TranslationRequest[] = []
+  await withPanel(async request => {
+    requests.push(request)
+    if (requests.length === 1) throw new TranslationError('invalid-model-output', 'Malformed response')
+    return new Promise<TranslationResult>(() => {})
+  }, async f => {
+    await f.detach()
+    await f.render(f.props)
+    assert.ok(f.container.querySelector('[role="alert"]'))
+    assert.equal(requests.length, 1)
+    await act(async () => { f.button('Retry').click() })
+    await f.detach()
+    assert.equal(requests[1]!.signal?.aborted, true)
+    await f.render(f.props)
+    assertOriginal(f.container, 'subtrac')
+    assert.match(f.container.textContent ?? '', /Translation cancelled/)
+    assert.ok(f.button('Retry'))
+    assert.equal(requests.length, 2)
+  })
+})
 
 test('component presentation of supplied reconstruction preserves the original and copies its qualification', async () => {
   const interpreted: TranslationResult = { ...result('减去'), interpretation: { text: 'subtract', kind: 'completion',
@@ -154,8 +202,15 @@ test('original disclosure follows measured overflow after resizing and resets fo
     await f.resize()
     await act(async () => { f.button('Show full original').click() })
     assert.equal(f.button('Collapse original').getAttribute('aria-expanded'), 'true')
+    await f.detach()
+    await f.render(f.props)
+    assert.equal(f.button('Collapse original').getAttribute('aria-expanded'), 'true',
+      'returning to the open document restores the full original')
+    await f.render({ ...f.props, selection: { ...f.props.selection, panel: {} } })
+    assert.equal(f.button('Show full original').getAttribute('aria-expanded'), 'false',
+      'a fresh selection starts collapsed even when it contains the same text')
     const next = `${source} This is a different selection.`
-    await f.render({ ...f.props, selection: { ...f.props.selection, text: next } })
+    await f.render({ ...f.props, selection: { ...f.props.selection, text: next, panel: {} } })
     assertOriginal(f.container, next)
     assert.equal(f.button('Show full original').getAttribute('aria-expanded'), 'false',
       'a previous expansion does not make the next long selection fill the panel')

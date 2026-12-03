@@ -14,7 +14,8 @@ const initial: PdfOutlineItem[] = [
 
 async function withPanel(run: (fixture: {
   dom: Window & typeof globalThis; root: HTMLElement; calls: PdfOutlineOperation[][]
-  render(access?: Partial<OutlineAccess>, active?: boolean): Promise<void>
+  render(access?: Partial<OutlineAccess>, active?: boolean, fileVisible?: boolean): Promise<void>
+  unmountPanel(): Promise<void>
   click(label: string): Promise<void>; key(target: Element, key: string, altKey?: boolean): Promise<void>
 }) => Promise<void>) {
   const { dom, restore: restoreDom, install: installDom } = createDom('<div id="root" class="dsh-pdf-reader"></div>', { url: 'about:blank', globals: [] })
@@ -36,9 +37,12 @@ async function withPanel(run: (fixture: {
   } } as unknown as ReaderDocument
   const base: OutlineAccess = { documentId: 'doc', revision: 3, editable: true, busy: false, items: initial,
     async change(batch, revision) { assert.equal(revision, 3); calls.push(batch); return true } }
-  const render = async (access?: Partial<OutlineAccess>, active = true) => { await act(async () => {
-    view.render(React.createElement(BookmarkPanel, { pdf, active, currentPage: 4, outlineAccess: { ...base, ...access }, onNavigateDestination() {}, t }))
+  const viewState = {}
+  const render = async (access?: Partial<OutlineAccess>, active = true, fileVisible = true) => { await act(async () => {
+    view.render(React.createElement(BookmarkPanel, { pdf, active, fileVisible, viewState, currentPage: 4,
+      outlineAccess: { ...base, ...access }, onNavigateDestination() {}, t }))
   }) }
+  const unmountPanel = async () => { await act(async () => { view.render(null) }) }
   const click = async (label: string) => { await act(async () => {
     const button = [...root.querySelectorAll<HTMLElement>('button')].find(value => value.getAttribute('aria-label') === label || value.textContent === label || value.querySelector('span')?.textContent === label)
     assert.ok(button, `Missing button: ${label}`); button.click()
@@ -46,7 +50,7 @@ async function withPanel(run: (fixture: {
   const key = async (target: Element, value: string, altKey = false) => { await act(async () => {
     target.dispatchEvent(new dom.KeyboardEvent('keydown', { key: value, altKey, bubbles: true, cancelable: true }))
   }) }
-  try { await render(); await run({ dom, root, calls, render, click, key }) }
+  try { await render(); await run({ dom, root, calls, render, unmountPanel, click, key }) }
   finally {
     await act(async () => view.unmount()); restoreDom()
 
@@ -186,6 +190,32 @@ test('hiding the bookmark panel closes its portaled menu but keeps an unsubmitte
     await render(undefined, false)
     await render()
     assert.equal(root.querySelector<HTMLInputElement>('.dsh-pdf-outline-name-editor input')?.value, 'reader.page 4')
+  })
+})
+
+test('switching files ends bookmark editing and restores the same tree view after remount', async () => {
+  await withPanel(async ({ dom, root, calls, click, key, render, unmountPanel }) => {
+    const chapter = () => root.querySelector('[data-outline-id="chapter"]')!
+    assert.equal(chapter().getAttribute('aria-expanded'), 'true')
+    await key(chapter(), 'ArrowLeft')
+    const scroll = () => root.querySelector<HTMLElement>('[role=tree]')!
+    await act(async () => {
+      scroll().scrollTop = 18
+      scroll().dispatchEvent(new dom.Event('scroll'))
+    })
+    await click('reader.sidebar.addPdfBookmark')
+    await render(undefined, true, false)
+    await render()
+    assert.equal(root.querySelector('.dsh-pdf-outline-name-editor'), null)
+    await click('reader.sidebar.moreBookmarkActions: Website')
+    await render(undefined, true, false)
+    await render()
+    assert.equal(root.querySelector('[data-outline-popup]'), null)
+    await unmountPanel()
+    await render()
+    assert.equal(chapter().getAttribute('aria-expanded'), 'false')
+    assert.equal(scroll().scrollTop, 18)
+    assert.deepEqual(calls, [])
   })
 })
 

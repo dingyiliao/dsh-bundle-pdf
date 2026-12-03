@@ -358,7 +358,7 @@ test('Reader routes whole and partial OCR transcripts to its shared translation 
     await withReader(async ({ container, render, props, api, dom }) => {
       let recognizes = 0
       api.open = async () => fixtureSnapshot()
-      await render({ ...props, translation: registry,
+      const reader: ReaderProps = { ...props, translation: registry,
         settings: { ...defaultSettings, translationEngine: 'fixture-translation' },
         hostOcr: { async availability() { return { status: 'available' } },
           async recognize(request) {
@@ -367,7 +367,8 @@ test('Reader routes whole and partial OCR transcripts to its shared translation 
             return { documentId: 'document-1', page: 1, revision: 1, contentVersion: 'contents-1', text: recognized,
               status: 'complete', source: { backendId: 'fixture-ocr', backendVersion: '1' }, geometry: { status: 'none' }, warnings: [] }
           } },
-      })
+      }
+      await render(reader)
       await clickReaderCommand(container, 'reader.ocrPage')
       await waitForReader(() => !!container.querySelector('.dsh-pdf-ocr-transcript'), 'OCR result should appear')
       assert.equal(container.querySelector('.dsh-pdf-ocr-transcript')!.textContent, recognized)
@@ -384,6 +385,14 @@ test('Reader routes whole and partial OCR transcripts to its shared translation 
       assert.equal(container.querySelector('.dsh-pdf-translation-text')!.textContent, 'Translated OCR text')
       assert.equal(requests[0]!.text, recognized)
       assert.deepEqual(requests[0]!.context, { sessionId: 'session-1', documentId: 'document-1', contentVersion: 'contents-1', pages: [1] })
+
+      await render(null)
+      await render(reader)
+      await waitForReader(() => container.querySelector('.dsh-pdf-translation-text')?.textContent === 'Translated OCR text',
+        'returning to the still-open PDF restores its translated OCR result')
+      assert.equal(container.querySelector('.dsh-pdf-translation-source-text')!.textContent, recognized)
+      assert.equal(requests.length, 1)
+      assert.equal(recognizes, 1)
 
       await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="reader.translation.backToOcr"]')!.click() })
       assert.equal(container.querySelector('[role="tab"][aria-label="reader.sidebar.ocr"]')!.getAttribute('aria-selected'), 'true')
