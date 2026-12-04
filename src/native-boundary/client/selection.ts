@@ -1,4 +1,5 @@
 import type { PdfRect } from '../../shared/pdf-types.js'
+import { wordAtOffset } from '../../shared/page-text.js'
 import { createRectHitIndex } from '../../shared/geometry/rect-hit-index.js'
 import type { ReaderSelection } from '../../surfaces/client/viewer/index.js'
 import { translationContextLimit } from '../../engines/translation/sdk/index.js'
@@ -29,7 +30,6 @@ export interface SelectionPage {
 
 type PositionedGlyph = { start: number; end: number; line: number; quad: SelectionQuad | null }
 const grapheme = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-const words = new Intl.Segmenter(undefined, { granularity: 'word' })
 const visibleText = /[^\s\p{Cf}]/u
 const rtlLetter = /(?=\p{Letter})[\p{Script=Arabic}\p{Script=Hebrew}]/u
 
@@ -152,10 +152,8 @@ export function createSelectionPage(page: number, glyphs: readonly SelectionGlyp
       return result
     },
     word(at) {
-      if (!Number.isInteger(at) || at < 0 || at >= text.length) return null
-      const word = words.segment(text).containing(at)
-      if (!word?.isWordLike) return null
-      return [endpoint(boundaries.before(word.index)), endpoint(boundaries.after(word.index + word.segment.length))]
+      const word = wordAtOffset(text, at)
+      return word ? [endpoint(boundaries.before(word.start)), endpoint(boundaries.after(word.end))] : null
     },
     step(at, direction) {
       if (!Number.isInteger(at)) return endpoint(0)

@@ -2,6 +2,25 @@ import type { NativeTextContent } from './native.js'
 
 type PositionedTextItem = Pick<NativeTextContent['items'][number], 'str' | 'transform' | 'width' | 'height' | 'hasEOL'>
 
+let words: Intl.Segmenter | undefined
+
+/** UTF-16 offsets shared by native selection endpoints and browser text nodes. */
+export function wordAtOffset(text: string, offset: number) {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= text.length) return null
+  words ??= new Intl.Segmenter(undefined, { granularity: 'word' })
+  const word = words.segment(text).containing(offset)
+  return word?.isWordLike ? { start: word.index, end: word.index + word.segment.length } : null
+}
+
+export function hasPositionedTextGap(previous: PositionedTextItem, next: PositionedTextItem): boolean {
+  const [a, b, , , x, y] = previous.transform
+  const norm = Math.hypot(a, b) || 1
+  const dx = next.transform[4] - x, dy = next.transform[5] - y
+  const gap = (dx * a + dy * b) / norm - previous.width
+  const cross = Math.abs((dx * -b + dy * a) / norm)
+  return gap > Math.max(0.5, previous.height * 0.15) || cross > Math.max(2, previous.height * 0.5)
+}
+
 /** Join positioned PDF text runs; optionally record each run's UTF-16 start for UI hit mapping. */
 export function joinPositionedText(items: readonly PositionedTextItem[], starts?: number[]): string {
   let text = ''
@@ -9,14 +28,7 @@ export function joinPositionedText(items: readonly PositionedTextItem[], starts?
     const item = items[index], previous = items[index - 1]
     if (previous) {
       if (previous.hasEOL) text += '\n'
-      else if (!/\s$/.test(text) && !/^\s/.test(item.str)) {
-        const [a, b, , , x, y] = previous.transform
-        const norm = Math.hypot(a, b) || 1
-        const dx = item.transform[4] - x, dy = item.transform[5] - y
-        const gap = (dx * a + dy * b) / norm - previous.width
-        const cross = Math.abs((dx * -b + dy * a) / norm)
-        if (gap > Math.max(0.5, previous.height * 0.15) || cross > Math.max(2, previous.height * 0.5)) text += ' '
-      }
+      else if (!/\s$/.test(text) && !/^\s/.test(item.str) && hasPositionedTextGap(previous, item)) text += ' '
     }
     starts?.push(text.length)
     text += item.str

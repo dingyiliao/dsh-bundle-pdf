@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import type { PdfAnnotation } from '../../../../shared/pdf-types.js'
+import { selectTextLayerWord } from '../rendering/text-layer.js'
 import { AnnotationCommentCard } from './AnnotationCommentCard.js'
 import { ExplanationQuestionEditor, type ExplanationQuestionEditorProps } from './ExplanationQuestionEditor.js'
 import type { ExplanationToolsProps } from './ExplanationTools.js'
@@ -161,7 +162,14 @@ export function ReaderView(props: ReaderViewProps) {
           onPointerMove={pages.nativeSelection?.onPointerMove}
           onPointerUp={pages.nativeSelection?.onPointerUp ?? pages.scheduleCaptureSelection}
           onPointerCancel={pages.nativeSelection?.cancel ?? (() => pages.setDraggingPage(null))}
-          onDoubleClick={pages.nativeSelection?.onDoubleClick}
+          onDoubleClick={pages.nativeSelection?.onDoubleClick ?? (event => {
+            if (pages.mode === 'text' && event.button === 0 && event.target instanceof HTMLElement
+              && event.target.matches('[data-pdf-text="active"] > [data-pdf-run]')
+              && selectTextLayerWord(event.target, event.clientX, event.clientY)) {
+              event.preventDefault()
+              pages.scheduleCaptureSelection()
+            }
+          })}
           onKeyUp={pages.nativeSelection ? undefined : event => {
             // A rebuilt text layer can leave a collapsed range. Only navigation
             // keys can intentionally collapse the captured selection here.

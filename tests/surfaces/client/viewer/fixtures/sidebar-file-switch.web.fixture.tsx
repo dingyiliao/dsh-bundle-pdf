@@ -14,6 +14,7 @@ const noop = () => {}
 
 function documentProps(name: string) {
   const tab = { id: name, signal: new AbortController().signal }
+  const wordLayout = new URLSearchParams(location.search).get('wordLayout')
   const snapshot: WorkspaceSnapshot = {
     id: name, path: '/' + name, sourceVersion: name, contentVersion: name, revision: 1,
     dirty: false, canUndo: false, canRedo: false, conflict: false,
@@ -30,10 +31,15 @@ function documentProps(name: string) {
           width: tile.width, height: tile.height, mime: 'image/png' }
       },
       async text() {
-        return { items: [{ str: 'Text from ' + name, transform: [14, 0, 0, 14, 30, 400], width: 120, height: 14,
+        const str = wordLayout ? 'Read document today 阅读文档内容.' : 'Text from ' + name
+        const glyphs = wordLayout === 'glyphs' ? Array.from(str, (_, index) => [30 + index * 9, 400, 9]) : undefined
+        return { items: [{ str, glyphs, transform: [14, 0, 0, 14, 30, 400], width: wordLayout ? str.length * 9 : 120, height: 14,
           dir: 'ltr', fontName: 'body', hasEOL: true }], styles: {}, lang: 'en' }
       },
-      links: async () => [], outline: async () => [],
+      // The PDF link covers “document” while the text layer receives the pointer.
+      links: async () => wordLayout ? [{ id: 'doc-link', subtype: 'Link', rect: [75, 396, 147, 414],
+        url: 'http://localhost/linked-document' }] : [],
+      outline: async () => [],
     },
   } as unknown as PdfClientApi
   return { tab, props: {

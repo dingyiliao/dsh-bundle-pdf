@@ -1,4 +1,5 @@
 import type { PdfRect } from '../../../../shared/pdf-types.ts'
+import { hasPositionedTextGap, splitsScalar, wordAtOffset } from '../../../../shared/page-text.js'
 import type { NativeTextContent } from '../../../../shared/native.ts'
 import type { NativeViewport } from '../../../../shared/geometry/native-viewport.ts'
 import type { TextFidelity } from './text-policy.ts'
@@ -36,6 +37,8 @@ export function renderNativeTextLayer(host: HTMLElement, content: NativeTextCont
     const style = content.styles[item.fontName]
     const family = style?.fontFamily || 'sans-serif'
     if (measure) measure.font = `${fontSize}px ${family}`
+    const previous = content.items[runIndex - 1]
+    let gapBefore = previous && !previous.hasEOL && hasPositionedTextGap(previous, item)
     const addSpan = (value: string, originX: number, originY: number, width: number) => {
       const x = va * originX + vc * originY + ve, y = vb * originX + vd * originY + vf
       if (!Number.isFinite(x) || !Number.isFinite(y)) return
@@ -44,6 +47,7 @@ export function renderNativeTextLayer(host: HTMLElement, content: NativeTextCont
       // Keep the original PDFium run identifiable after positioning each glyph
       // separately, so selections can recover only genuine neighboring text.
       span.dataset.pdfRun = String(runIndex)
+      if (gapBefore) { span.dataset.pdfTextGap = ''; gapBefore = false }
       span.style.position = 'absolute'
       span.style.left = `${x}px`
       span.style.top = `${y}px`
@@ -66,6 +70,71 @@ export function renderNativeTextLayer(host: HTMLElement, content: NativeTextCont
   }
   host.replaceChildren(fragment)
   return spans
+}
+
+/** A caret is an insertion position. Its neighbouring characters can belong to different words. */
+function characterAtPoint(node: Text, x: number, y: number): number | null {
+  const text = node.data
+  if (text.length === (text.codePointAt(0)! > 0xffff ? 2 : 1)) return 0
+  const doc = node.ownerDocument
+  const caret = doc.caretPositionFromPoint?.(x, y)
+  const legacy = caret ? null : doc.caretRangeFromPoint?.(x, y)
+  if ((caret?.offsetNode ?? legacy?.startContainer) !== node) return null
+  const offset = caret?.offset ?? legacy!.startOffset
+  const range = doc.createRange()
+  let hit: number | null = null, nearest = Infinity
+  for (const index of [offset - 1, offset]) {
+    if (index < 0 || index >= text.length) continue
+    const start = splitsScalar(text, index) ? index - 1 : index
+    range.setStart(node, start)
+    range.setEnd(node, start + (text.codePointAt(start)! > 0xffff ? 2 : 1))
+    const box = range.getBoundingClientRect()
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue
+    const distance = Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2)
+    if (distance < nearest) { hit = start; nearest = distance }
+  }
+  return hit
+}
+
+/** Expand a double-click across positioned glyphs and touching PDF text runs. */
+export function selectTextLayerWord(span: HTMLElement, x: number, y: number): boolean {
+  const hit = span.firstChild as Text | null
+  const selection = span.ownerDocument.getSelection()
+  if (!hit?.length || !selection) return false
+  const localOffset = characterAtPoint(hit, x, y)
+  if (localOffset === null) return false
+
+  // A <br> marks a source line ending. A geometric gap separates runs even
+  // when PDFium supplied neither a space character nor a line break.
+  let first: Element = span
+  while (!first.hasAttribute('data-pdf-text-gap') && first.previousElementSibling?.hasAttribute('data-pdf-run')) {
+    first = first.previousElementSibling
+  }
+  const nodes: Text[] = []
+  let text = '', offset = localOffset
+  for (let part: Element | null = first; part?.hasAttribute('data-pdf-run'); part = part.nextElementSibling) {
+    if (part !== first && part.hasAttribute('data-pdf-text-gap')) break
+    const node = part.firstChild as Text
+    if (node === hit) offset += text.length
+    nodes.push(node)
+    text += node.data
+  }
+  const word = wordAtOffset(text, offset)
+  selection.removeAllRanges()
+  if (!word) return true
+  const range = span.ownerDocument.createRange()
+  let start = 0
+  for (const node of nodes) {
+    const end = start + node.length
+    if (start <= word.start && word.start < end) range.setStart(node, word.start - start)
+    if (word.end <= end) {
+      range.setEnd(node, word.end - start)
+      selection.addRange(range)
+      break
+    }
+    start = end
+  }
+  return true
 }
 
 /**
