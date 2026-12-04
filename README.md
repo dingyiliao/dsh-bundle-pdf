@@ -47,8 +47,6 @@ Click a screenshot to open it at full resolution.
 
 ## Install
 
-Validated with DSH `0.2.2-rc.2`. The plugin admits DSH `>=0.2.2-rc.1 <0.3.0-0`; see [DSH compatibility](docs/dsh-compatibility.md).
-
 Use the npm package name below, not a GitHub URL. The source repository does not include `dist/`; installing it directly leaves the entry files missing and prevents the plugin from loading.
 
 - **GUI**: open **Plugins → Add plugin**, enter `@dylanl1/dsh-plugin-pdf`, install, then click **Enable now**.

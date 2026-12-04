@@ -13,10 +13,9 @@ Installation runs no build or download hooks.
    dependencies are generated from this version. The source checkout deliberately
    does not require unpublished native packages, so its locked bootstrap remains usable.
 2. Move the relevant entries from `CHANGELOG.md`'s `Unreleased` section into a
-   dated section matching the exact package version. Record compatibility,
-   breaking changes, migration steps and known issues; write `None` rather than
-   silently omitting an applicable heading. Keep the version in `package.json`
-   and its lockfile as the source of truth.
+   dated section matching the exact package version. Record breaking changes,
+   migration steps and known issues. Write `None` under an empty heading.
+   Keep the version in `package.json` and its lockfile as the source of truth.
 3. Run the complete project checks. Merged pull requests and manual
    `workflow_dispatch` runs on `native.yml` execute the five-platform
    installation matrix and Web / project coverage checks.
@@ -47,9 +46,8 @@ main package last. A retry skips an already published byte-identical archive;
 different content under the same version requires a new version.
 
 Create or verify one GitHub Release for the product version, using the matching
-`CHANGELOG.md` section as its source. Include install or upgrade instructions,
-DSH compatibility and known issues; do not create separate release notes for the
-five native dependencies.
+`CHANGELOG.md` section as its source. Include install or upgrade instructions
+and known issues. A single set of release notes covers all five native dependencies.
 
 After publication, verify automatic native selection from the registry alone:
 
