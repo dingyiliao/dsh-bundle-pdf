@@ -278,6 +278,7 @@ body[data-ds-dark-theme] .dsh-pdf-reader {
 .dsh-pdf-text-layer :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; -webkit-user-select: text; user-select: text; }
 .dsh-pdf-text-layer ::selection { background: transparent; color: transparent; }
 .dsh-pdf-ocr-layer ::selection { background: var(--dsw-alias-bg-document-selection); color: transparent; }
+svg.dsh-pdf-selection-overlay ~ .dsh-pdf-ocr-layer ::selection { background: transparent; }
 .dsh-pdf-ocr-layer { position: absolute; inset: 0; overflow: hidden; z-index: 1; pointer-events: none; }
 .dsh-pdf-ocr-word { position: absolute; color: transparent; display: block; line-height: 1; transform-origin: 0 0; -webkit-user-select: text; user-select: text; cursor: text; pointer-events: auto; }
 .dsh-pdf-ocr-word > span { position: absolute; display: inline-block; white-space: pre; transform-origin: 0 0; }

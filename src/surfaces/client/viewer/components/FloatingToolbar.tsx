@@ -7,11 +7,12 @@ interface FloatingToolbarProps {
   label: string
   children: React.ReactNode
   active?: boolean
+  preserveTextSelection?: boolean
   className?: string
 }
 
 /** Keep contextual actions near their PDF anchor without changing page layout. */
-export function FloatingToolbar({ viewport, getAnchor, label, children, active = true, className }: FloatingToolbarProps) {
+export function FloatingToolbar({ viewport, getAnchor, label, children, active = true, preserveTextSelection, className }: FloatingToolbarProps) {
   const toolbar = useRef<HTMLDivElement>(null)
   const anchor = useRef(getAnchor)
   const refresh = useRef<(() => void) | undefined>()
@@ -92,8 +93,10 @@ export function FloatingToolbar({ viewport, getAnchor, label, children, active =
   return <div ref={toolbar} className={`dsh-pdf-toolbar dsh-pdf-context-toolbar dsh-pdf-glass${className ? ` ${className}` : ''}`} role="toolbar" aria-label={label}
     data-visible="false" aria-hidden={!active}
     onPointerDown={(event) => {
-      // Pointer activation of an action must not collapse the native text range.
-      // Inputs keep their normal focus and keyboard behaviour.
-      if (event.button === 0 && event.target instanceof Element && event.target.closest('button')) event.preventDefault()
+      if (event.button !== 0 || !(event.target instanceof Element)) return
+      // The selection toolbar and its portaled menus act on the same browser range.
+      // Allow form controls and their labels to receive focus normally.
+      if (event.target.closest('button') || (preserveTextSelection
+        && !event.target.closest('input,textarea,select,label,[contenteditable]'))) event.preventDefault()
     }}>{children}</div>
 }

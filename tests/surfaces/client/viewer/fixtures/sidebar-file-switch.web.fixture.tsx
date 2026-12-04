@@ -40,7 +40,10 @@ function documentProps(name: string) {
     resourceAddress: 'file:///' + name, sessionId: 'files', api, content: { kind: 'renderer', revision: 1, loaded: noop, failed: noop },
     scrollportRef: noop, t: (key: string) => readerLocales.en[key] ?? key,
     settings: defaultSettings, hostOcr: { availability: async () => ({ status: 'disabled' }) },
-    imageUnderstanding: {}, translation: { list: () => [] },
+    imageUnderstanding: {}, translation: { list: () => [], async translate({ text }: { text: string }) {
+      return { text, status: 'complete', warnings: [],
+        source: { engineId: 'fixture', engineVersion: '1', instanceId: 'fixture', configurationRevision: '1' } }
+    } },
   } as Omit<ReaderProps, 'useTabInfo'> }
 }
 

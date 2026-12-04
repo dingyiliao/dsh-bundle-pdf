@@ -37,7 +37,7 @@ export interface PageProps {
   textFidelity?: TextFidelity
   nativeSelection?: boolean
   nativePageText?: string
-  nativeSelectionFragment?: ReaderSelection['fragments'][number]
+  selectionFragment?: ReaderSelection['fragments'][number]
   resizePreview?: boolean
   scrollPreview?: boolean
   scrollRoot: HTMLElement | null
@@ -234,10 +234,12 @@ export function Page(props: PageProps) {
     return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer) }
   }, [browserTextActive, pageOwner, pdf, page, scale, angle, geometry.userUnit, resizePreview, effectiveFidelity])
 
+  // After capture the toolbar and highlight share PDF coordinates, even if a
+  // resize replaces the DOM nodes that owned the browser range.
+  const showBrowserSelectionPreview = browserTextActive && props.mode === 'text' && !props.selectionFragment
   useEffect(() => {
     const host = textHost.current, overlay = selectionHost.current, pageElement = surface.current
-    if (!host || !overlay || !pageElement) return
-    if (!browserTextActive || props.mode !== 'text') { overlay.replaceChildren(); return }
+    if (!showBrowserSelectionPreview || !host || !overlay || !pageElement) return
     let frame = 0
     const paint = () => {
       frame = 0
@@ -264,7 +266,7 @@ export function Page(props: PageProps) {
       if (frame) cancelAnimationFrame(frame)
       overlay.replaceChildren()
     }
-  }, [browserTextActive, props.mode, pdf, scale, angle])
+  }, [showBrowserSelectionPreview, pdf, scale, angle])
 
   const pointer = (event: React.PointerEvent) => {
     const bounds = surface.current!.getBoundingClientRect()
@@ -404,15 +406,10 @@ export function Page(props: PageProps) {
       <PageMarkupOverlay near={near} viewport={viewport} width={width} height={height} clipId={patchClipId}
         annotations={props.annotations} paintedAnnotations={paintedAnnotations} patchBoxes={patchBoxes} />
       {!rendered && <div className="dsh-pdf-page-loading" role="status">{t('reader.loadingPage')}</div>}
-      {props.nativeSelection
-        ? <>
-          {viewport && props.nativeSelectionFragment && <NativeSelectionOverlay fragment={props.nativeSelectionFragment} viewport={viewport} />}
-        </>
-        : <>
-          <div ref={selectionHost} className="dsh-pdf-selection-overlay" aria-hidden="true" />
-          <div ref={textHost} className="textLayer dsh-pdf-text-layer"
-            data-pdf-text={browserTextActive ? 'active' : 'inactive'} data-pdf-text-fidelity={effectiveFidelity} />
-        </>}
+      {viewport && props.selectionFragment && <NativeSelectionOverlay fragment={props.selectionFragment} viewport={viewport} />}
+      {showBrowserSelectionPreview && <div ref={selectionHost} className="dsh-pdf-selection-overlay" aria-hidden="true" />}
+      {!props.nativeSelection && <div ref={textHost} className="textLayer dsh-pdf-text-layer"
+        data-pdf-text={browserTextActive ? 'active' : 'inactive'} data-pdf-text-fidelity={effectiveFidelity} />}
       {props.nativePageText && <div role="document" aria-label={`PDF page ${geometry.page}`}
         data-pdf-semantic-text={geometry.page} className="dsh-pdf-semantic-text dsh-pdf-visually-hidden" style={{ whiteSpace: 'pre-wrap' }}>
         {props.nativePageText}

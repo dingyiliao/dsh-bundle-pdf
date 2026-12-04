@@ -582,7 +582,7 @@ export function Reader(props: ReaderProps) {
       setSelection, clearSelection, clearAnnotation, scheduleCaptureSelection,
       captureSelection, hasDocument: !!pdf, error, elements: pageElements,
       nativeSelection: nativeSelection.enabled ? nativeSelection : undefined,
-      copyNativeSelection: hasTextSelection ? copyText : undefined,
+      copySelection: hasTextSelection ? copyText : undefined,
     }}
     sidebar={{
       fileVisible: tab.visible, bookmarkView: sidebarView?.bookmarks, pageView: sidebarView?.pages,

@@ -73,7 +73,7 @@ export interface ReaderViewProps {
       onKeyDown(event: KeyboardEvent<HTMLDivElement>): void
       cancel(): void
     }
-    copyNativeSelection?(clipboardData: DataTransfer): Promise<void>
+    copySelection?(clipboardData: DataTransfer): Promise<void>
     hasDocument: boolean
     error: string
     elements: ReactNode
@@ -133,9 +133,13 @@ export function ReaderView(props: ReaderViewProps) {
             if (event.target === event.currentTarget) pages.nativeSelection?.onKeyDown(event)
           }}
           onCopy={event => {
-            if (!pages.nativeSelection || !pages.copyNativeSelection || event.target !== event.currentTarget) return
+            const viewport = event.currentTarget
+            if (!pages.copySelection) return
+            if (event.target !== viewport && !(viewport.ownerDocument.activeElement === viewport
+              && event.target instanceof Element && event.target.closest('[data-pdf-text="active"]'))) return
+            if (!pages.nativeSelection && !viewport.ownerDocument.getSelection()?.isCollapsed) return
             event.preventDefault()
-            void pages.copyNativeSelection(event.clipboardData)
+            void pages.copySelection(event.clipboardData)
           }}
           onPointerDown={event => {
             if (event.button !== 0 || event.isPrimary === false || pages.mode !== 'text' || (event.target instanceof Element
@@ -158,7 +162,12 @@ export function ReaderView(props: ReaderViewProps) {
           onPointerUp={pages.nativeSelection?.onPointerUp ?? pages.scheduleCaptureSelection}
           onPointerCancel={pages.nativeSelection?.cancel ?? (() => pages.setDraggingPage(null))}
           onDoubleClick={pages.nativeSelection?.onDoubleClick}
-          onKeyUp={pages.nativeSelection ? undefined : pages.captureSelection}>
+          onKeyUp={pages.nativeSelection ? undefined : event => {
+            // A rebuilt text layer can leave a collapsed range. Only navigation
+            // keys can intentionally collapse the captured selection here.
+            if (!event.currentTarget.ownerDocument.getSelection()?.isCollapsed || event.key.startsWith('Arrow')
+              || ['Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) pages.captureSelection()
+          }}>
           {!pages.hasDocument && <div className="dsh-pdf-empty" role="status">{pages.error ? t('reader.cannotOpen') : t('reader.loading')}</div>}
           {pages.elements}
         </div>

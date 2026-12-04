@@ -100,7 +100,7 @@ export function useReaderPages(options: ReaderPagesOptions): React.ReactNode {
     if (!pdf || !snapshot) return null
     const { selectedPages, pinnedPages, selectedTextPages } = readerPagePins(
       nativeSelection && selection?.kind === 'text' ? null : selection, selectedAnnotation, navigationTarget)
-    const selectedFragments = nativeSelection && selection?.kind === 'text'
+    const selectedFragments = selection?.kind === 'text' && selection.revision === snapshot.revision
       ? new Map(selection.fragments.map(fragment => [fragment.page, fragment])) : undefined
     return <WindowedPages key={snapshot.id} ownerKey={`${snapshot.id}:${snapshot.contentVersion}`} pages={snapshot.document.pages}
       rotation={0} zoom={zoom} fit={fit} size={size} scrollRoot={scrollRoot}
@@ -114,7 +114,7 @@ export function useReaderPages(options: ReaderPagesOptions): React.ReactNode {
         resizePreview={resizePreview} scrollPreview={scrollPreview}
         nativeSelection={nativeSelection}
         nativePageText={!scrollPreview && semanticText?.page === geometry.page ? semanticText.text : undefined}
-        nativeSelectionFragment={selectionPreview?.get(geometry.page) ?? selectedFragments?.get(geometry.page)}
+        selectionFragment={selectionPreview?.get(geometry.page) ?? selectedFragments?.get(geometry.page)}
         annotations={annotationsByPage.get(geometry.page) ?? noAnnotations}
         formFields={snapshot.document.encrypted ? undefined : snapshot.document.formFields} onFormChange={onFormChange}
         renderedAnnotations={renderedAnnotationsByPage.get(geometry.page) ?? noAnnotations}
@@ -128,7 +128,7 @@ export function useReaderPages(options: ReaderPagesOptions): React.ReactNode {
         onView={registerView} onDestination={pageDestination} onAction={pageAction}
         onAnnotation={selectAnnotation} onMoveNoteMarker={moveNoteMarker} onNote={pageNote} onRegion={pageRegion}
         onBackground={dismissContext} onError={notifyError} />} />
-  }, [PageComponent, pdf, snapshot?.id, snapshot?.contentVersion, snapshot?.document.pages, snapshot?.document.formFields, snapshot?.document.encrypted,
+  }, [PageComponent, pdf, snapshot?.id, snapshot?.revision, snapshot?.contentVersion, snapshot?.document.pages, snapshot?.document.formFields, snapshot?.document.encrypted,
     mode, t, scrollRoot, resizePreview, scrollPreview, nativeSelection, semanticText, selectionPreview,
     annotationsByPage, renderedAnnotationsByPage, selectedAnnotation?.id, selectedAnnotation?.page,
     selection, activeExplanation, draftExplanationSelection, draggingPage, navigationTarget,

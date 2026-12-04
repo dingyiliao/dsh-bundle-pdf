@@ -47,7 +47,7 @@ it('keeps the native text layer selectable on pages that also contain undecodabl
     await page.mouse.up()
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString()))
       .toBe('Training error does not certify generalization.')
-    await expect.poll(() => reader.locator('.dsh-pdf-selection-overlay div').count()).toBeGreaterThan(0)
+    await reader.locator('svg.dsh-pdf-selection-overlay path').waitFor({ state: 'visible' })
     expect(await readFile(path)).toEqual(Buffer.from(bytes))
   } finally { await browser?.close(); await scaffold.close() }
 })

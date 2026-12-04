@@ -35,7 +35,7 @@ export interface ReaderSelectionBarProps {
 export function ReaderSelectionBar(props: ReaderSelectionBarProps) {
   const { viewport, getAnchor, active, selection, textCopied, canExplain, explanationSending,
     editable, color, setColor, copyText, explain, translate, mark, beginNote, clearSelection, t } = props
-  return <FloatingToolbar viewport={viewport} getAnchor={getAnchor} label={t('reader.textActions')} active={active}>
+  return <FloatingToolbar viewport={viewport} getAnchor={getAnchor} label={t('reader.textActions')} active={active} preserveTextSelection>
     <ToolbarTooltip><div className="dsh-pdf-selection-actions">
       <button type="button" className="dsh-pdf-selection-icon-action"
         aria-label={t(textCopied ? 'reader.textCopied' : 'reader.copyText')}
