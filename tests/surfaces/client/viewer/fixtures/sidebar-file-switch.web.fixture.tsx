@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Reader } from '../../../../../src/surfaces/client/Reader.js'
+import { createPdfApi } from '../../../../../src/surfaces/client/adapters/remote/pdf-api.js'
 import type { ReaderProps } from '../../../../../src/surfaces/client/contracts.js'
 import { readerStyles } from '../../../../../src/surfaces/client/reader-styles.js'
 import { readerLocales } from '../../../../../src/surfaces/client/viewer/locales.js'
@@ -14,23 +15,47 @@ const noop = () => {}
 
 function documentProps(name: string) {
   const tab = { id: name, signal: new AbortController().signal }
-  const wordLayout = new URLSearchParams(location.search).get('wordLayout')
+  const params = new URLSearchParams(location.search)
+  const wordLayout = params.get('wordLayout')
+  const geometry = params.has('geometry')
   const snapshot: WorkspaceSnapshot = {
     id: name, path: '/' + name, sourceVersion: name, contentVersion: name, revision: 1,
     dirty: false, canUndo: false, canRedo: false, conflict: false,
-    reader: { bytesHash: name, generation: 1, protocolVersion: 1 },
+    reader: { bytesHash: name, generation: 1, protocolVersion: 1, ...(geometry ? { selectionGeometry: true } : {}) },
     document: { pageCount: 1, pages: [{ page: 1, cropBox: [0, 0, 400, 600], rotation: 0, userUnit: 1 }],
       outline: [], annotations: [], signed: false, encrypted: false, readOnly: false },
   }
   const api = {
     open: async () => snapshot, subscribe: () => noop, positions: { get: async () => null, set: async () => {} },
     native: {
+      ...(geometry && { selectionGeometry: createPdfApi({ rpc: { async call(path, method, payload, signal) {
+        const response = await fetch('/fixture/rpc', { method: 'POST', body: JSON.stringify({ path, method, payload }), signal })
+        return response.json()
+      } } }, tab.signal).native.selectionGeometry }),
       async tile(_session: string, _id: string, _reader: unknown, tile: NativeTileRequest) {
         const canvas = new OffscreenCanvas(tile.width, tile.height)
         return { bytes: new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer()),
           width: tile.width, height: tile.height, mime: 'image/png' }
       },
       async text() {
+        const rows = params.get('rows')
+        if (rows) {
+          const lines = JSON.parse(rows) as { text: string; hasEOL: boolean }[]
+          return { items: lines.map(({ text: str, hasEOL }, line) => {
+            const y = 440 - line * 24
+            return { str, glyphs: Array.from(str, (_, index) => [30 + index * 10, y, 10]),
+              transform: [14, 0, 0, 14, 30, y], width: str.length * 10, height: 14,
+              dir: 'ltr', fontName: 'body', hasEOL }
+          }), styles: {}, lang: 'en' }
+        }
+        if (geometry) {
+          const str = 'alphabeta阅读文章'
+          // The last “a” advances through the white gap; only the independently
+          // supplied native ink quads show that “beta” starts a separate word.
+          const glyphs = Array.from(str, (_, i) => [30 + i * 10 + (i >= 5 ? 28 : 0), 400, i === 4 ? 38 : 10])
+          return { items: [{ str, glyphs, transform: [14, 0, 0, 14, 30, 400], width: 158, height: 14,
+            dir: 'ltr', fontName: 'body', hasEOL: true }], styles: {}, lang: 'zh' }
+        }
         const str = wordLayout ? 'Read document today 阅读文档内容.' : 'Text from ' + name
         const glyphs = wordLayout === 'glyphs' ? Array.from(str, (_, index) => [30 + index * 9, 400, 9]) : undefined
         return { items: [{ str, glyphs, transform: [14, 0, 0, 14, 30, 400], width: wordLayout ? str.length * 9 : 120, height: 14,

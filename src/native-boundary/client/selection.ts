@@ -4,7 +4,7 @@ import { createRectHitIndex } from '../../shared/geometry/rect-hit-index.js'
 import type { ReaderSelection } from '../../surfaces/client/viewer/index.js'
 import { translationContextLimit } from '../../engines/translation/sdk/index.js'
 import type { SelectionGeometryChunk } from '../protocol/selection.js'
-import { clipQuad, mergeLineQuads, positionedQuad, quadBounds, quadFrame, type SelectionQuad } from './selection-geometry.js'
+import { adjacentWordQuads, clipQuad, mergeLineQuads, positionedQuad, quadBounds, quadFrame, type SelectionQuad } from './selection-geometry.js'
 
 /** Native indices identify PDFium characters, not JavaScript string offsets. */
 export type SelectionGlyph = Readonly<Omit<SelectionGeometryChunk['glyphs'][number], 'quad'>> & { readonly quad: SelectionQuad | null }
@@ -99,6 +99,23 @@ export function createSelectionPage(page: number, glyphs: readonly SelectionGlyp
     const end = text.indexOf('\n', at)
     return [start, end === -1 ? text.length : end]
   }
+
+  // A combining mark can have no box of its own. Walk complete graphemes
+  // using their base glyph's box; an unpositioned base ends the visible word.
+  function wordGlyph(index: number) {
+    const glyph = positions[index]
+    if (!glyph) return
+    const start = boundaries.before(glyph.start), end = boundaries.after(glyph.end)
+    while (positions[index].start > start) index--
+    const firstIndex = index, base = positions[index], value = text.slice(start, end)
+    if (!base.quad || /\s/u.test(value)) return
+    while (positions[index].end < end) index++
+    return { firstIndex, nextIndex: index + 1, start, end, line: base.line, quad: base.quad, rtl: rtlLetter.test(value) }
+  }
+  type WordGlyph = NonNullable<ReturnType<typeof wordGlyph>>
+  const adjacent = (left: WordGlyph, right: WordGlyph) => left.line === right.line
+    && adjacentWordQuads(left.quad, right.quad, left.rtl || right.rtl)
+
   let entirePage: Fragment | null | undefined
   let lastRange: { start: number; end: number; value: Fragment | null } | undefined
   const fragment = (start: number, end: number): Fragment | null => {
@@ -152,8 +169,22 @@ export function createSelectionPage(page: number, glyphs: readonly SelectionGlyp
       return result
     },
     word(at) {
-      const word = wordAtOffset(text, at)
-      return word ? [endpoint(boundaries.before(word.start)), endpoint(boundaries.after(word.end))] : null
+      if (!Number.isInteger(at) || at < 0 || at >= text.length) return null
+      const hit = wordGlyph(lowerBound(positions.length, i => positions[i].end <= at))
+      if (!hit) return null
+      let first = hit, last = hit
+      let previous = wordGlyph(first.firstIndex - 1)
+      while (previous && adjacent(previous, first)) {
+        first = previous
+        previous = wordGlyph(first.firstIndex - 1)
+      }
+      let next = wordGlyph(last.nextIndex)
+      while (next && adjacent(last, next)) {
+        last = next
+        next = wordGlyph(last.nextIndex)
+      }
+      const word = wordAtOffset(text.slice(first.start, last.end), at - first.start)
+      return word ? [endpoint(first.start + word.start), endpoint(first.start + word.end)] : null
     },
     step(at, direction) {
       if (!Number.isInteger(at)) return endpoint(0)

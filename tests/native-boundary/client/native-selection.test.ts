@@ -15,6 +15,11 @@ const glyph = (index: number, text: string, x: number, y = 10, line = 0): Select
   index, end: index + text.length, text, line, quad: quad(x, y),
 })
 
+function selectedWord(page: ReturnType<typeof createSelectionPage>, offset: number) {
+  const word = page.word(offset)
+  return word ? page.text.slice(word[0].offset, word[1].offset) : null
+}
+
 test('a deferred native word selection cannot commit after the Reader stops owning its geometry', async () => {
   const { dom, install, restore } = createDom()
   install({ Element: dom.Element })
@@ -113,6 +118,76 @@ test('backwards cross-page range resolves all pages independently of mounted vie
   assert.equal(selectionOnPage(end, start, middle), preview, 'intermediate-page geometry is reused')
   assert.equal(resolveSelection(start, end, number => [first, undefined, last][number - 1], 3), null)
   assert.equal(resolveSelection(start, end, number => [first, createSelectionPage(2, []), last][number - 1], 3)?.text, 'B\nC')
+})
+
+test('double-click expands over close glyphs of different sizes and stops at a missing space in one line', () => {
+  const page = createSelectionPage(1, [
+    glyph(0, 'h', 0), glyph(1, 'e', 5.4), { ...glyph(2, 'l', 11), quad: [11, 24, 16, 24, 11, 7, 16, 7] },
+    glyph(3, 'l', 16), glyph(4, 'o', 21), glyph(5, 't', 29), glyph(6, 'o', 34), glyph(7, '.', 39),
+  ])
+  assert.equal(page.text, 'helloto.')
+  assert.deepEqual([0, 2, 4, 5, 6, 7].map(i => selectedWord(page, i)), ['hello', 'hello', 'hello', 'to', 'to', null])
+  assert.equal(resolveSelection(...page.word(2)!, () => page, 0)?.text, 'hello')
+})
+
+test('word expansion observes the physical line, orientation and logical order', () => {
+  // Rotated text advances up the page. The third character starts after a gutter.
+  const vertical = (at: number): NonNullable<SelectionGlyph['quad']> => [10, at, 10, at + 5, 20, at, 20, at + 5]
+  const page = createSelectionPage(1, [glyph(0, 'a', 0), glyph(1, 'b', 5, 10, 1),
+    glyph(2, 'c', 10, 22, 1), { ...glyph(3, 'd', 0, 0, 1), quad: vertical(19) },
+    { ...glyph(4, 'e', 0, 0, 1), quad: vertical(24) }, { ...glyph(5, 'f', 0, 0, 1), quad: vertical(38) }])
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(i => selectedWord(page, i)), ['a', 'b', 'c', 'de', 'de', 'f'])
+  const reversed = createSelectionPage(1, [glyph(0, 'x', 10), glyph(1, 'y', 5)])
+  assert.equal(selectedWord(reversed, 0), 'x')
+
+  const rtl = createSelectionPage(1, [glyph(0, 'ש', 35), glyph(1, 'ל', 30), glyph(2, 'ו', 25),
+    glyph(3, 'ם', 20), glyph(4, 'כ', 5), glyph(5, 'ן', 0)])
+  assert.deepEqual([1, 4].map(i => selectedWord(rtl, i)), ['שלום', 'כן'])
+})
+
+test('double-click stays on the clicked line even when PDFium omits the hyphen, newline and line change', () => {
+  for (const marker of ['\n', '-\n', '\u00ad\n', '']) {
+    const start = 3 + marker.length
+    const lineBreak = Array.from(marker, (c, i) => ({
+      ...glyph(3 + i, c, 15, 50), quad: c === '-' ? quad(15, 50) : null,
+    }))
+    // PDFium can expose one continuous string and line id across two physical rows.
+    const page = createSelectionPage(1, [glyph(0, 'h', 0, 50), glyph(1, 'e', 5, 50), glyph(2, 'l', 10, 50),
+      ...lineBreak, glyph(start, 'l', 0, 36), glyph(start + 1, 'o', 5, 36)])
+    for (const [at, expected] of [[2, 'hel'], [start, 'lo']] as const) {
+      const selected = resolveSelection(...page.word(at)!, () => page, 0)
+      assert.equal(selected?.text, expected)
+      assert.equal(selected?.fragments[0].quadPoints.length, 8)
+    }
+  }
+  const marked = createSelectionPage(1, [glyph(0, 'a', 0), { ...glyph(1, '\n', 5), quad: null }, glyph(2, 'b', 5)])
+  assert.deepEqual([0, 2].map(i => selectedWord(marked, i)), ['a', 'b'])
+})
+
+test('tracked Helvetica words stay selectable at both font sizes without joining a word-space gap', () => {
+  // PDFium loose boxes for 18pt Helvetica with 4pt character spacing.
+  // The second word follows a 5pt gap here, with its space missing from the text.
+  const starts = [30, 44, 52, 66, 80, 95, 109, 123, 132]
+  const widths = [10, 4, 10, 10, 10, 10, 10, 5, 10]
+  for (const scale of [1, 0.5]) {
+    const letters = Array.from('alphabeta', (text, index): SelectionGlyph => {
+      const x = starts[index] * scale, right = x + widths[index] * scale, top = 20.09 * scale
+      return { index, end: index + 1, text, line: 0, quad: [x, top, right, top, x, 0, right, 0] }
+    })
+    const page = createSelectionPage(1, letters)
+    for (const [x, expected] of [[46, 'alpha'], [125, 'beta']] as const) {
+      const hit = page.hit(x * scale, 10 * scale)
+      assert.equal(selectedWord(page, hit!.glyphOffset), expected)
+    }
+    assert.equal(page.hit(42 * scale, 10 * scale), null)
+  }
+})
+
+test('word selection retains combining marks, segments Chinese and stops at unpositioned letters or explicit whitespace', () => {
+  const page = createSelectionPage(1, [glyph(0, 'a', 0), { ...glyph(1, '\u0301', 0), quad: null },
+    glyph(2, 'b', 5), { ...glyph(3, 'x', 10), quad: null }, glyph(4, 'c', 10),
+    { ...glyph(5, ' ', 14), quad: null }, glyph(6, '学', 15), glyph(7, '习', 20), glyph(8, '中', 25), glyph(9, '文', 30)])
+  assert.deepEqual([0, 1, 3, 4, 5, 6, 9].map(i => selectedWord(page, i)), ['a\u0301b', 'a\u0301b', null, 'c', null, '学习', '中文'])
 })
 
 test('grapheme endpoints avoid splitting a surrogate pair or a combining mark', () => {

@@ -1,8 +1,10 @@
 import type { PdfRect } from '../../../../shared/pdf-types.ts'
-import { hasPositionedTextGap, splitsScalar, wordAtOffset } from '../../../../shared/page-text.js'
+import { hasPositionedTextGap } from '../../../../shared/page-text.js'
 import type { NativeTextContent } from '../../../../shared/native.ts'
 import type { NativeViewport } from '../../../../shared/geometry/native-viewport.ts'
 import type { TextFidelity } from './text-policy.ts'
+
+export { selectTextLayerWord } from '../../../../native-boundary/client/selection-dom.js'
 
 export function positionedTextSegments(item: NativeTextContent['items'][number]): [text: string, x: number, y: number, width: number][] {
   const characters = Array.from(item.str)
@@ -19,6 +21,43 @@ function textSegments(item: NativeTextContent['items'][number], fidelity: TextFi
     : positionedTextSegments(item)
 }
 
+/** A coarse span needs one baseline even if a native item carries glyphs on several rows. */
+function* visualRuns(items: NativeTextContent['items']): Generator<[number, NativeTextContent['items'][number]]> {
+  for (const [index, item] of items.entries()) {
+    const { glyphs, transform } = item
+    const [a, b] = transform
+    const scale = Math.hypot(a, b)
+    const starts: number[] = []
+    if (glyphs?.length && scale > 0) {
+      const tolerance = Math.max(2, item.height * 0.5) * scale
+      let first = glyphs[0]
+      for (let i = 1; i < glyphs.length; i++) {
+        const [x, y] = glyphs[i]
+        if (Math.abs((y - first[1]) * a - (x - first[0]) * b) <= tolerance) continue
+        starts.push(i)
+        first = glyphs[i]
+      }
+    }
+    if (!starts.length) { yield [index, item]; continue }
+    const chars = Array.from(item.str)
+    if (!glyphs || glyphs.length !== chars.length) { yield [index, item]; continue }
+    let start = 0
+    for (const end of [...starts, chars.length]) {
+      const row = glyphs.slice(start, end), [x, y] = row[0]
+      let left = 0, right = 0
+      for (const [gx, gy, advance] of row) {
+        const along = ((gx - x) * a + (gy - y) * b) / scale
+        left = Math.min(left, along)
+        right = Math.max(right, along + advance)
+      }
+      yield [index, { ...item, str: chars.slice(start, end).join(''), glyphs: row, width: right - left,
+        transform: [a, b, transform[2], transform[3], x + left * a / scale, y + left * b / scale],
+        hasEOL: end === chars.length && item.hasEOL }]
+      start = end
+    }
+  }
+}
+
 /** Build selectable spans directly from PDFium's positioned text runs. */
 export function renderNativeTextLayer(host: HTMLElement, content: NativeTextContent, viewport: NativeViewport,
   fidelity: TextFidelity = 'glyph'): HTMLSpanElement[] {
@@ -27,7 +66,8 @@ export function renderNativeTextLayer(host: HTMLElement, content: NativeTextCont
   const measure = document.createElement('canvas').getContext('2d')
   const [va, vb, vc, vd, ve, vf] = viewport.transform
   const fontSize = 100
-  for (const [runIndex, item] of content.items.entries()) {
+  let previous: NativeTextContent['items'][number] | undefined
+  for (const [runIndex, item] of visualRuns(content.items)) {
     if (!item.str) continue
     const [a, b, c, d] = item.transform
     const xAxis = va * a + vc * b, yAxis = vb * a + vd * b
@@ -37,8 +77,8 @@ export function renderNativeTextLayer(host: HTMLElement, content: NativeTextCont
     const style = content.styles[item.fontName]
     const family = style?.fontFamily || 'sans-serif'
     if (measure) measure.font = `${fontSize}px ${family}`
-    const previous = content.items[runIndex - 1]
     let gapBefore = previous && !previous.hasEOL && hasPositionedTextGap(previous, item)
+    previous = item
     const addSpan = (value: string, originX: number, originY: number, width: number) => {
       const x = va * originX + vc * originY + ve, y = vb * originX + vd * originY + vf
       if (!Number.isFinite(x) || !Number.isFinite(y)) return
@@ -72,71 +112,6 @@ export function renderNativeTextLayer(host: HTMLElement, content: NativeTextCont
   return spans
 }
 
-/** A caret is an insertion position. Its neighbouring characters can belong to different words. */
-function characterAtPoint(node: Text, x: number, y: number): number | null {
-  const text = node.data
-  if (text.length === (text.codePointAt(0)! > 0xffff ? 2 : 1)) return 0
-  const doc = node.ownerDocument
-  const caret = doc.caretPositionFromPoint?.(x, y)
-  const legacy = caret ? null : doc.caretRangeFromPoint?.(x, y)
-  if ((caret?.offsetNode ?? legacy?.startContainer) !== node) return null
-  const offset = caret?.offset ?? legacy!.startOffset
-  const range = doc.createRange()
-  let hit: number | null = null, nearest = Infinity
-  for (const index of [offset - 1, offset]) {
-    if (index < 0 || index >= text.length) continue
-    const start = splitsScalar(text, index) ? index - 1 : index
-    range.setStart(node, start)
-    range.setEnd(node, start + (text.codePointAt(start)! > 0xffff ? 2 : 1))
-    const box = range.getBoundingClientRect()
-    if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue
-    const distance = Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2)
-    if (distance < nearest) { hit = start; nearest = distance }
-  }
-  return hit
-}
-
-/** Expand a double-click across positioned glyphs and touching PDF text runs. */
-export function selectTextLayerWord(span: HTMLElement, x: number, y: number): boolean {
-  const hit = span.firstChild as Text | null
-  const selection = span.ownerDocument.getSelection()
-  if (!hit?.length || !selection) return false
-  const localOffset = characterAtPoint(hit, x, y)
-  if (localOffset === null) return false
-
-  // A <br> marks a source line ending. A geometric gap separates runs even
-  // when PDFium supplied neither a space character nor a line break.
-  let first: Element = span
-  while (!first.hasAttribute('data-pdf-text-gap') && first.previousElementSibling?.hasAttribute('data-pdf-run')) {
-    first = first.previousElementSibling
-  }
-  const nodes: Text[] = []
-  let text = '', offset = localOffset
-  for (let part: Element | null = first; part?.hasAttribute('data-pdf-run'); part = part.nextElementSibling) {
-    if (part !== first && part.hasAttribute('data-pdf-text-gap')) break
-    const node = part.firstChild as Text
-    if (node === hit) offset += text.length
-    nodes.push(node)
-    text += node.data
-  }
-  const word = wordAtOffset(text, offset)
-  selection.removeAllRanges()
-  if (!word) return true
-  const range = span.ownerDocument.createRange()
-  let start = 0
-  for (const node of nodes) {
-    const end = start + node.length
-    if (start <= word.start && word.start < end) range.setStart(node, word.start - start)
-    if (word.end <= end) {
-      range.setEnd(node, word.end - start)
-      selection.addRange(range)
-      break
-    }
-    start = end
-  }
-  return true
-}
-
 /**
  * Hit-test boxes from native text geometry. This replaces per-span DOM
  * measurement, which forced a full document layout for every glyph.
@@ -145,7 +120,7 @@ export function computeTextLayerBoxes(content: NativeTextContent, viewport: Nati
   fidelity: TextFidelity = 'glyph'): PdfRect[] {
   const boxes: PdfRect[] = []
   const [va, vb, vc, vd, ve, vf] = viewport.transform
-  for (const item of content.items) {
+  for (const [, item] of visualRuns(content.items)) {
     if (!item.str) continue
     const [a, b, c, d] = item.transform
     const fontScale = Math.hypot(a, b)

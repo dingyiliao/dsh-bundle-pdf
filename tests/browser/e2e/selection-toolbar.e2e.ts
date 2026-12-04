@@ -1,6 +1,6 @@
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
-import type { Browser } from 'playwright'
+import type { Browser, Locator, Page } from 'playwright'
 import { beforeAll, expect, it } from 'vitest'
 import { launchPdfBrowser } from '../launch.ts'
 
@@ -12,13 +12,14 @@ beforeAll(async () => {
   fixtureScript = bundle.outputFiles[0]!.text
 })
 
-async function openFixture(browser: Browser, query = '') {
+async function openFixture(browser: Browser, query = '', beforeMount?: (page: Page) => Promise<void>) {
   const page = await browser.newPage({ viewport: { width: 1120, height: 740 },
     permissions: ['clipboard-read', 'clipboard-write'] })
   page.setDefaultTimeout(5_000)
   await page.context().route('http://localhost/**', route => route.fulfill({ contentType: 'text/html',
     body: '<style>:root { --dsw-alias-bg-document-selection: rgba(100, 160, 240, .45) }</style><div id="root"></div>' }))
   await page.goto('http://localhost/' + query)
+  await beforeMount?.(page)
   await page.addScriptTag({ content: fixtureScript })
   return page
 }
@@ -112,6 +113,187 @@ it.each(['background', 'copy', 'color menu', 'translation'])('keeps the dragged 
     expect(await state()).toEqual(active)
     await toolbar.getByRole('button', { name: 'Clear selection' }).click()
     await expect.poll(state).toEqual({ highlighted: false, toolbar: false })
+  } finally { await browser.close() }
+})
+
+async function openGeometryFixture(browser: Browser, layout: 'run' | 'glyphs', delay?: Promise<void>) {
+  const requests: unknown[] = []
+  const text = 'alphabeta阅读文章'
+  const page = await openFixture(browser, '?geometry', async page => {
+    await page.route('**/fixture/rpc', async route => {
+      requests.push(route.request().postDataJSON())
+      await delay
+      const glyphs = Array.from(text, (char, index) => {
+        const x = 30 + index * 10 + (index >= 5 ? 28 : 0)
+        return { index, end: index + 1, line: 0, text: char, quad: [x, 411, x + 8, 411, x, 397, x + 8, 397] }
+      })
+      await route.fulfill({ json: { ok: true, value: { charCount: glyphs.length, offset: 0, nextOffset: null, unmapped: 0, glyphs } } })
+    })
+  })
+  const reader = page.locator('.dsh-pdf-reader')
+  if (layout === 'run') {
+    await reader.locator('.dsh-pdf-toolbar-zoom summary').click()
+    await reader.locator('.dsh-pdf-zoom-menu').getByRole('button', { name: '75%', exact: true }).click()
+  }
+  const runs = reader.locator('.dsh-pdf-text-layer [data-pdf-run="0"]')
+  await expect.poll(() => runs.count()).toBe(layout === 'glyphs' ? text.length : 1)
+  await runs.first().evaluate(el => el.scrollIntoView({ block: 'center' }))
+  expect(await reader.locator('[data-pdf-selection="native-preview"]').count()).toBe(0)
+  const doubleClick = async (pdfX: number) => {
+    const point = await reader.locator('[data-pdf-page="1"]').evaluate((surface, x) => {
+      const rect = surface.getBoundingClientRect()
+      return { x: rect.left + x * rect.width / 400, y: rect.top + (600 - 404) * rect.height / 600 }
+    }, pdfX)
+    await page.mouse.dblclick(point.x, point.y)
+  }
+  const selected = () => page.evaluate(() => {
+    const selection = window.getSelection()
+    return selection?.rangeCount ? selection.getRangeAt(0).toString() : ''
+  })
+  return { page, requests, runs, doubleClick, selected, toolbar: reader.getByRole('toolbar', { name: 'Selected text actions' }) }
+}
+
+async function dragFirstThreeLetters(page: Page, runs: Locator) {
+  const { x1, x2, y } = await runs.evaluateAll(spans => {
+    const range = document.createRange()
+    range.setStart(spans[0]!.firstChild!, 0)
+    range.setEnd(spans.length === 1 ? spans[0]!.firstChild! : spans[2]!.firstChild!, spans.length === 1 ? 3 : 1)
+    const rect = range.getBoundingClientRect()
+    return { x1: rect.left + .5, x2: rect.right - .5, y: rect.top + rect.height / 2 }
+  })
+  await page.mouse.move(x1, y)
+  await page.mouse.down()
+  await page.mouse.move(x2, y, { steps: 8 })
+  await page.mouse.up()
+}
+
+it.each(['run', 'glyphs'] as const)('uses native ink quads to split visually separated words in %s mode', async layout => {
+  const browser = await launchPdfBrowser()
+  try {
+    const { page, requests, runs, doubleClick, selected, toolbar } = await openGeometryFixture(browser, layout)
+    for (const [pdfX, word] of [[53, 'alpha'], [121, 'beta'], [171, '文章'], [152, '阅读'], [182, '文章']] as const) {
+      await doubleClick(pdfX)
+      await expect.poll(selected).toBe(word)
+      if (word === 'alpha') {
+        const highlight = () => page.locator('svg.dsh-pdf-selection-overlay path').evaluateAll(paths => {
+          const paintedAt = (pdfX: number) => paths.some(element => {
+            const path = element as SVGPathElement, svg = path.ownerSVGElement!
+            return path.isPointInFill(new DOMPoint(pdfX * svg.width.baseVal.value / 400,
+              (600 - 404) * svg.height.baseVal.value / 600))
+          })
+          return { lastLetter: paintedAt(74), gap: paintedAt(92) }
+        })
+        await expect.poll(highlight).toEqual({ lastLetter: true, gap: false })
+        await page.keyboard.press('ControlOrMeta+c')
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(word)
+        await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+        await expect.poll(highlight).toEqual({ lastLetter: true, gap: false })
+      }
+      await toolbar.getByRole('button', { name: 'Copy text', exact: true }).click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(word)
+    }
+    expect(requests).toEqual([{ path: '/api', method: 'pdf.native', payload: {
+      action: 'selectionGeometry', sessionId: 'files', id: 'alpha.pdf', bytesHash: 'alpha.pdf', page: 1, offset: 0,
+    } }])
+    // This point is inside the stretched advance and outside every ink quad.
+    await doubleClick(92)
+    await expect.poll(selected).toBe('')
+    await toolbar.waitFor({ state: 'hidden' })
+    await dragFirstThreeLetters(page, runs)
+    await expect.poll(selected).toBe('alp')
+    await page.keyboard.press('ControlOrMeta+c')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('alp')
+  } finally { await browser.close() }
+})
+
+it('keeps a newer text drag when a double-click geometry request completes late', async () => {
+  const browser = await launchPdfBrowser()
+  let release!: () => void
+  const delay = new Promise<void>(resolve => { release = resolve })
+  try {
+    const { page, requests, runs, doubleClick, selected, toolbar } = await openGeometryFixture(browser, 'glyphs', delay)
+    await doubleClick(121)
+    await expect.poll(() => requests.length).toBe(1)
+    await dragFirstThreeLetters(page, runs)
+    await expect.poll(selected).toBe('alp')
+    const reply = page.waitForResponse('**/fixture/rpc')
+    release()
+    await (await reply).finished()
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    expect(await selected()).toBe('alp')
+    await toolbar.getByRole('button', { name: 'Copy text', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('alp')
+  } finally { release(); await browser.close() }
+})
+
+it.each(['native', 'DOM'])('double-click keeps words on their own visual line with %s geometry', async mode => {
+  const browser = await launchPdfBrowser()
+  try {
+    // Only the first visual line ending has a newline in the extracted text.
+    const rows = [
+      { text: 'Green forest', hasEOL: true },
+      { text: 'paper maps', hasEOL: false },
+      { text: 'lemon trees', hasEOL: false },
+    ]
+    const query = new URLSearchParams({ rows: JSON.stringify(rows) })
+    if (mode === 'native') query.set('geometry', '1')
+    let geometryRequests = 0
+    const page = await openFixture(browser, '?' + query, async page => {
+      await page.route('**/fixture/rpc', async route => {
+        expect(route.request().postDataJSON().payload.action).toBe('selectionGeometry')
+        geometryRequests++
+        let offset = 0
+        const glyphs = rows.flatMap((row, line) => {
+          return Array.from(row.text + (row.hasEOL ? '\n' : ''), (text, column) => {
+            const x = 30 + column * 10, y = 440 - line * 24, index = offset++
+            const quad = /\s/.test(text) ? null : [x, y + 11, x + 8, y + 11, x, y - 3, x + 8, y - 3]
+            return { index, end: index + 1, line, text, quad }
+          })
+        })
+        await route.fulfill({ json: { ok: true, value: { offset: 0, charCount: glyphs.length, nextOffset: null, unmapped: 0, glyphs } } })
+      })
+    })
+    const reader = page.locator('.dsh-pdf-reader')
+    const toolbar = reader.getByRole('toolbar', { name: 'Selected text actions' })
+    const spans = (line: number) => reader.locator(`.dsh-pdf-text-layer [data-pdf-run="${line}"]`)
+    await expect.poll(() => spans(0).count()).toBe(rows[0]!.text.length)
+    await spans(1).first().evaluate(node => node.scrollIntoView({ block: 'center' }))
+    const point = async (line: number, column: number, fraction = .5) => {
+      const bounds = (await spans(line).nth(column).boundingBox())!
+      return { x: bounds.x + bounds.width * fraction, y: bounds.y + bounds.height / 2 }
+    }
+    const rangeText = () => page.evaluate(() => window.getSelection()?.getRangeAt(0).toString())
+    const copyBoth = async (expected: string) => {
+      await page.evaluate(() => navigator.clipboard.writeText('before keyboard copy'))
+      await page.keyboard.press('ControlOrMeta+c')
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+      await page.evaluate(() => navigator.clipboard.writeText('before toolbar copy'))
+      await toolbar.getByRole('button', { name: /^(Copy text|Copied)$/ }).click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+    }
+    const words = [[0, 8, 'forest'], [1, 2, 'paper'], [1, 7, 'maps'], [2, 2, 'lemon']] as const
+    const probes = await Promise.all([...words.map(([line, column]) => point(line, column)), point(0, 2), point(2, 8)])
+    for (const [index, [, , word]] of words.entries()) {
+      const hit = probes[index]!
+      await page.mouse.dblclick(hit.x, hit.y)
+      await expect.poll(rangeText).toBe(word)
+      await expect.poll(() => reader.locator('svg.dsh-pdf-selection-overlay path').evaluateAll((paths, points) =>
+        points.map(({ x, y }) => paths.some(element => {
+          const path = element as SVGPathElement
+          return path.isPointInFill(new DOMPoint(x, y).matrixTransform(path.getScreenCTM()!.inverse()))
+        })), probes)).toEqual(probes.map((_, i) => i === index))
+      await copyBoth(word)
+      await toolbar.getByRole('button', { name: 'Clear selection' }).click()
+    }
+    expect(geometryRequests).toBe(mode === 'native' ? 1 : 0)
+    const start = await point(0, 9, .1), end = await point(1, 2, .9)
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(end.x, end.y, { steps: 10 })
+    await page.mouse.up()
+    await expect.poll(rangeText).toBe('estpap')
+    await toolbar.getByRole('button', { name: 'Copy text', exact: true }).click()
+    await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll('\n', ''))).toBe('estpap')
   } finally { await browser.close() }
 })
 

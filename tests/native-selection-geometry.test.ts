@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { classicPdf } from './fixtures/plain-pdf.ts'
+import { classicPdf, plainPdf } from './fixtures/plain-pdf.ts'
+import { createSelectionPage, resolveSelection } from '../src/native-boundary/client/selection.ts'
 import type { SelectionGeometryChunk } from '../src/native-boundary/protocol/selection.ts'
 import { NativeWorker } from '../src/native-boundary/host/native-worker.ts'
 import { brokenTextMappingFixture } from './fixtures/broken-text-mapping.ts'
@@ -13,6 +14,37 @@ import { nativeTestSubprocess } from './native-test-subprocess.ts'
 const executable = process.env.DSH_PDF_NATIVE_HELPER ?? resolve(`dist/native/dsh-pdf-native${process.platform === 'win32' ? '.exe' : ''}`)
 if (process.env.DSH_PDF_REQUIRE_NATIVE_TESTS === '1' && !existsSync(executable)) throw new Error('Native selection tests require a built helper')
 const skip = !existsSync(executable)
+
+test('double-click stays on the clicked PDFium line even when its extracted newline is missing', { skip }, async () => {
+  const worker = new NativeWorker(executable, nativeTestSubprocess)
+  try {
+    for (const [first, second, extracted, lastWord, nextWord] of [
+      ['The results', 'show improvement', 'The results\nshow improvement', 'results', 'show'],
+      ['understand-', 'ing the model', 'understanding the model', 'understand', 'ing'],
+    ]) {
+      const documentId = 'wrapped-word'
+      const pdf = plainPdf([{ size: [400, 300], lines: [
+        { text: first, x: 40, y: 200, size: 12 }, { text: second, x: 40, y: 180, size: 12 },
+      ] }])
+      await worker.request({ command: 'open', documentId }, pdf)
+      const { value } = await worker.request({ command: 'selectionGeometry', documentId, pageIndex: 0 })
+      const page = createSelectionPage(1, value.glyphs)
+      assert.equal(page.text, extracted)
+      for (const [i, expected] of [lastWord, nextWord].entries()) {
+        const offset = page.text.indexOf(expected) + (i === 0 ? expected.length - 1 : 0)
+        const quad = value.glyphs[offset].quad!
+        const hit = page.hit((quad[0] + quad[6]) / 2, (quad[1] + quad[7]) / 2)
+        assert.ok(hit)
+        const range = page.word(hit.glyphOffset)
+        assert.ok(range)
+        const selection = resolveSelection(...range, () => page, 1)
+        assert.equal(selection?.text, expected)
+        assert.equal(selection.fragments[0].quadPoints.length, 8)
+      }
+      await worker.request({ command: 'close', documentId })
+    }
+  } finally { await worker.dispose() }
+})
 
 test('selection geometry streams the same clipped, oriented glyphs regardless of chunk boundaries', { skip }, async () => {
   const program = [

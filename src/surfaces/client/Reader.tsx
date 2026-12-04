@@ -88,6 +88,7 @@ export function Reader(props: ReaderProps) {
     readerElement, scrollportRef: props.scrollportRef })
   const nativeSelectionReset = useRef<{ cancel(): void } | undefined>(undefined)
   const readerSelection = useReaderSelection({ mode, scrollRoot, snapshot, views, ownerSequence,
+    wordPages: tab.visible && documentReady() ? pdf?.selectionPages : undefined,
     currentSnapshot: () => state.current.snapshot, tabSignal: tab.signal, setDraggingPage,
     shouldIgnore: next => explanation.sameDraftSelection(next),
     onCaptured: next => {
@@ -579,7 +580,7 @@ export function Reader(props: ReaderProps) {
     question={overlays.question} comment={overlays.comment} note={overlays.note}
     pages={{
       scrollRef, onScroll: updateScrolledPage, onScrollbarDragChange: setScrubbingPages, mode, setDraggingPage,
-      setSelection, clearSelection, clearAnnotation, scheduleCaptureSelection,
+      resetSelection, clearSelection, clearAnnotation, scheduleCaptureSelection, selectWord: readerSelection.selectWord,
       captureSelection, hasDocument: !!pdf, error, elements: pageElements,
       nativeSelection: nativeSelection.enabled ? nativeSelection : undefined,
       copySelection: hasTextSelection ? copyText : undefined,

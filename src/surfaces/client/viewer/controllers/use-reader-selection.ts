@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import type { PdfRect } from '../../../../shared/pdf-types.js'
 import type { WorkspaceSnapshot } from '../../../../shared/contracts.js'
+import { nativeWordRange, selectionPagePoint } from '../../../../native-boundary/client/selection-dom.js'
+import { resolveSelection } from '../../../../native-boundary/client/selection.js'
 import { captureTextSelection, pdfRectToViewport, type PageView, type ReaderSelection } from '../model/reader-selection.js'
+import type { NativeDocument } from '../rendering/document.js'
+import { selectTextLayerWord } from '../rendering/text-layer.js'
 
 export interface ReaderSelectionOptions {
   mode: 'text' | 'region' | 'note'
   scrollRoot: HTMLElement | null
   snapshot: WorkspaceSnapshot | null
   views: MutableRefObject<Map<number, PageView>>
+  wordPages?: NativeDocument['selectionPages']
   ownerSequence: MutableRefObject<number>
   currentSnapshot(): WorkspaceSnapshot | null
   tabSignal: AbortSignal
@@ -36,7 +41,7 @@ export function useReaderSelection(options: ReaderSelectionOptions) {
     if (frame.current !== null) cancelAnimationFrame(frame.current)
     frame.current = null
   }, [])
-  useEffect(() => () => invalidate(), [invalidate])
+  useEffect(() => () => invalidate(), [invalidate, options.wordPages, options.mode])
   useEffect(() => {
     if (!textCopied) return
     const timer = setTimeout(() => setTextCopied(false), 1500)
@@ -58,10 +63,11 @@ export function useReaderSelection(options: ReaderSelectionOptions) {
     current.onCaptured(next)
   }, [])
   const capture = useCallback(() => {
+    invalidate()
     const current = latest.current
     if (current.mode !== 'text' || !current.scrollRoot || !current.snapshot) return
     accept(captureTextSelection(current.scrollRoot, current.views.current, current.snapshot.revision))
-  }, [accept])
+  }, [accept, invalidate])
   const scheduleCapture = useCallback(() => {
     if (frame.current !== null) cancelAnimationFrame(frame.current)
     const current = latest.current
@@ -79,6 +85,44 @@ export function useReaderSelection(options: ReaderSelectionOptions) {
       capture()
     })
   }, [capture])
+  const selectWord = useCallback(async (target: HTMLElement, x: number, y: number) => {
+    const current = latest.current
+    const layer = target.closest<HTMLElement>('.dsh-pdf-text-layer[data-pdf-text="active"]')
+    if (!layer || current.mode !== 'text' || !current.snapshot) return
+    const fallback = () => {
+      if (target.hasAttribute('data-pdf-run') && selectTextLayerWord(target, x, y)) scheduleCapture()
+    }
+    const pages = current.wordPages
+    const point = pages && selectionPagePoint(target, x, y, current.views.current)
+    if (!pages || !point) { fallback(); return }
+
+    // Pointerup may already have scheduled a capture of the browser's provisional word.
+    clear()
+    current.setDraggingPage(null)
+    const token = generation.current, owner = current.ownerSequence.current
+    const { id, revision } = current.snapshot
+    let page = pages.get(point.page)
+    if (!page) {
+      try { page = await pages.load(point.page) ?? undefined } catch { /* Geometry is optional for browser selection. */ }
+    }
+    const now = latest.current
+    const snapshot = now.currentSnapshot()
+    if (token !== generation.current || pages !== now.wordPages || owner !== now.ownerSequence.current
+      || snapshot?.id !== id || snapshot.revision !== revision || now.tabSignal.aborted || now.mode !== 'text'
+      || !now.scrollRoot?.contains(target) || layer.dataset.pdfText !== 'active') return
+    if (!page) { fallback(); return }
+    const hit = page.hit(point.x, point.y)
+    const word = hit && page.word(hit.glyphOffset)
+    if (!word) { accept(null); return }
+    const [start, end] = word
+    const range = nativeWordRange(layer, page.text, start.offset, end.offset, { target, x, y, offset: hit.glyphOffset })
+    if (range) {
+      const browser = layer.ownerDocument.getSelection()
+      browser?.removeAllRanges()
+      browser?.addRange(range)
+    } else now.scrollRoot.focus({ preventScroll: true })
+    accept(resolveSelection(start, end, () => page, revision))
+  }, [accept, clear, scheduleCapture])
   const copyText = useCallback(async (clipboardData?: DataTransfer) => {
     const current = latest.current
     const copiedSelection = currentSelection.current
@@ -139,6 +183,6 @@ export function useReaderSelection(options: ReaderSelectionOptions) {
   return {
     selection, setSelection, textCopied,
     hasTextSelection: selection?.kind === 'text' && selection.revision === options.snapshot?.revision,
-    invalidate, reset, clear, accept, capture, scheduleCapture, copyText, fragmentAnchor,
+    invalidate, reset, clear, accept, capture, scheduleCapture, selectWord, copyText, fragmentAnchor,
   }
 }

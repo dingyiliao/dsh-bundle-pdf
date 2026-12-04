@@ -43,6 +43,30 @@ export function clipQuad(quad: SelectionQuad, crop: readonly number[]): Selectio
 
 type Frame = NonNullable<ReturnType<typeof quadFrame>>
 
+function aligned(first: Frame, next: Frame): boolean {
+  return first.ux * next.ux + first.uy * next.uy > 0.995 && first.vx * next.vx + first.vy * next.vy > 0.995
+}
+
+function projectedBounds(frame: Frame, quad: SelectionQuad): PdfRect {
+  const [a, b, c, d] = [0, 2, 4, 6].map(i => frame.project(quad[i], quad[i + 1]))
+  return [Math.min(a[0], b[0], c[0], d[0]), Math.min(a[1], b[1], c[1], d[1]),
+    Math.max(a[0], b[0], c[0], d[0]), Math.max(a[1], b[1], c[1], d[1])]
+}
+
+/** Compare independent character boxes along the writing axis, including rotated lines. */
+export function adjacentWordQuads(previous: SelectionQuad, current: SelectionQuad, rtl: boolean): boolean {
+  const first = quadFrame(previous)!, next = quadFrame(current)!
+  if (!aligned(first, next)) return false
+  const [left, top, right, bottom] = projectedBounds(first, current)
+  const height = Math.min(first.height, next.height)
+  const overlap = Math.min(first.height, bottom) - Math.max(0, top)
+  const gap = rtl ? -right : left - first.width
+  const travel = (left + right - first.width) / 2 * (rtl ? -1 : 1)
+  // In 18pt Helvetica, PDFium's loose boxes are 20pt tall: 4pt tracking
+  // stays within a word while a missing 5pt space still splits the candidate.
+  return overlap >= height * 0.5 && gap <= height * 0.22 && travel >= -height * 0.15
+}
+
 /** Combine nearby glyphs on the same visual line while preserving its orientation. */
 export function mergeLineQuads(items: Iterable<{ line: number; quad: SelectionQuad }>): SelectionQuad[] {
   const result: SelectionQuad[] = []
@@ -57,11 +81,8 @@ export function mergeLineQuads(items: Iterable<{ line: number; quad: SelectionQu
   for (const item of items) {
     const next = quadFrame(item.quad)
     if (!next) continue
-    if (frame && item.line === line && frame.ux * next.ux + frame.uy * next.uy > 0.995
-      && frame.vx * next.vx + frame.vy * next.vy > 0.995) {
-      const [a, b, c, d] = [0, 2, 4, 6].map(i => frame!.project(item.quad[i], item.quad[i + 1]))
-      const left = Math.min(a[0], b[0], c[0], d[0]), right = Math.max(a[0], b[0], c[0], d[0])
-      const top = Math.min(a[1], b[1], c[1], d[1]), bottom = Math.max(a[1], b[1], c[1], d[1])
+    if (frame && item.line === line && aligned(frame, next)) {
+      const [left, top, right, bottom] = projectedBounds(frame, item.quad)
       const height = Math.min(frame.height, next.height)
       // Separate widely spaced text on the same baseline, such as table cells.
       const gap = Math.max(0, left - maxX, minX - right)

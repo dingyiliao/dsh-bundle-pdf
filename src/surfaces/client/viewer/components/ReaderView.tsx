@@ -1,6 +1,5 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import type { PdfAnnotation } from '../../../../shared/pdf-types.js'
-import { selectTextLayerWord } from '../rendering/text-layer.js'
 import { AnnotationCommentCard } from './AnnotationCommentCard.js'
 import { ExplanationQuestionEditor, type ExplanationQuestionEditorProps } from './ExplanationQuestionEditor.js'
 import type { ExplanationToolsProps } from './ExplanationTools.js'
@@ -61,11 +60,12 @@ export interface ReaderViewProps {
     onScrollbarDragChange?(active: boolean): void
     mode: 'text' | 'region' | 'note'
     setDraggingPage(page: number | null): void
-    setSelection(value: null): void
+    resetSelection(): void
     clearSelection(): void
     clearAnnotation(): void
     scheduleCaptureSelection(): void
     captureSelection(): void
+    selectWord(target: HTMLElement, x: number, y: number): Promise<void>
     nativeSelection?: {
       onPointerDown(event: PointerEvent<HTMLDivElement>): void
       onPointerMove(event: PointerEvent<HTMLDivElement>): void
@@ -155,7 +155,7 @@ export function ReaderView(props: ReaderViewProps) {
             const wrapper = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-page-number]') : null
             pages.setDraggingPage(wrapper ? Number(wrapper.dataset.pageNumber) : null)
             // Remove the old native Range before browser default selection starts.
-            if (event.shiftKey) pages.setSelection(null)
+            if (event.shiftKey) pages.resetSelection()
             else pages.clearSelection()
             pages.clearAnnotation()
           }}
@@ -164,17 +164,15 @@ export function ReaderView(props: ReaderViewProps) {
           onPointerCancel={pages.nativeSelection?.cancel ?? (() => pages.setDraggingPage(null))}
           onDoubleClick={pages.nativeSelection?.onDoubleClick ?? (event => {
             if (pages.mode === 'text' && event.button === 0 && event.target instanceof HTMLElement
-              && event.target.matches('[data-pdf-text="active"] > [data-pdf-run]')
-              && selectTextLayerWord(event.target, event.clientX, event.clientY)) {
+              && event.target.closest('.dsh-pdf-text-layer[data-pdf-text="active"]')) {
               event.preventDefault()
-              pages.scheduleCaptureSelection()
+              void pages.selectWord(event.target, event.clientX, event.clientY)
             }
           })}
           onKeyUp={pages.nativeSelection ? undefined : event => {
-            // A rebuilt text layer can leave a collapsed range. Only navigation
-            // keys can intentionally collapse the captured selection here.
-            if (!event.currentTarget.ownerDocument.getSelection()?.isCollapsed || event.key.startsWith('Arrow')
-              || ['Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) pages.captureSelection()
+            // Copy leaves the range intact. Keep the native word's exact glyph bounds.
+            if (event.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(event.key)
+              || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a')) pages.captureSelection()
           }}>
           {!pages.hasDocument && <div className="dsh-pdf-empty" role="status">{pages.error ? t('reader.cannotOpen') : t('reader.loading')}</div>}
           {pages.elements}

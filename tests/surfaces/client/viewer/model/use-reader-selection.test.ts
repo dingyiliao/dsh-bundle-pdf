@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client'
 import type { ReaderSelection, PageView } from '../../../../../src/surfaces/client/viewer/model/reader-selection.ts'
 import type { WorkspaceSnapshot } from '../../../../../src/shared/contracts.ts'
 import { useReaderSelection, type ReaderSelectionOptions } from '../../../../../src/surfaces/client/viewer/index.ts'
+import { createSelectionPage } from '../../../../../src/native-boundary/client/selection.ts'
+import { NativeViewport } from '../../../../../src/shared/geometry/native-viewport.ts'
 
 const initial = { id: 'doc-1', revision: 4 } as WorkspaceSnapshot
 const selected: ReaderSelection = {
@@ -28,7 +30,7 @@ async function withSelection(run: (fixture: {
   let nextFrame = 0
 
   installDom({
-    window: dom, document: dom.document, navigator: dom.navigator, DOMRect: dom.DOMRect,
+    window: dom, document: dom.document, navigator: dom.navigator, DOMRect: dom.DOMRect, Node: dom.Node, Element: dom.Element,
     requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame },
     cancelAnimationFrame: (id: number) => { frames.delete(id) },
     IS_REACT_ACT_ENVIRONMENT: true,
@@ -113,6 +115,44 @@ test('reset and clear invalidate queued capture; clear removes only this readerâ
     window.getSelection()!.removeAllRanges()
   })
 })
+
+for (const outcome of ['hidden', 'new owner', 'geometry unavailable'] as const) {
+  test(`browser double-click while waiting for native word geometry: ${outcome}`, async () => {
+    await withSelection(async ({ state, options, render, root, captured, frames }) => {
+      root.innerHTML = '<div data-pdf-page="1"><div class="dsh-pdf-text-layer" data-pdf-text="active"><span data-pdf-run="0">h</span><span data-pdf-run="0">i</span></div></div>'
+      const surface = root.firstElementChild as HTMLElement, hit = surface.querySelector('span')!
+      surface.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+      const viewport = new NativeViewport({ page: 1, cropBox: [0, 0, 100, 100], rotation: 0, userUnit: 1 }, 1)
+      options.views.current.set(1, { element: surface, viewport, page: {} as PageView['page'] })
+      const page = createSelectionPage(1, [{ index: 0, end: 1, text: 'h', line: 0, quad: [10, 20, 15, 20, 10, 10, 15, 10] },
+        { index: 1, end: 2, text: 'i', line: 0, quad: [15, 20, 20, 20, 15, 10, 20, 10] }])
+      let finish!: () => void
+      const wordPages = { get: () => undefined, load: () => new Promise<typeof page>((resolve, reject) => {
+        finish = () => outcome === 'geometry unavailable' ? reject(new Error('Geometry unavailable')) : resolve(page)
+      }) }
+      await render({ ...options, wordPages })
+      let pending!: Promise<void>
+      await act(async () => { pending = state().selectWord(hit, 12, 85) })
+      assert.ok(finish, 'the double-click is waiting for page geometry')
+      if (outcome === 'hidden') await render({ ...options, wordPages: undefined })
+      if (outcome === 'new owner') options.ownerSequence.current++
+      if (outcome !== 'geometry unavailable') {
+        const range = document.createRange()
+        range.selectNodeContents(document.getElementById('outside')!)
+        window.getSelection()!.addRange(range)
+      }
+      await act(async () => { finish(); await pending })
+      if (outcome === 'geometry unavailable') {
+        assert.equal(window.getSelection()?.toString(), 'hi', 'the active reader selects the word across its glyph spans')
+        assert.equal(frames.size, 1, 'the reader schedules capture of the browser range')
+      } else {
+        assert.equal(window.getSelection()?.toString(), 'outside', 'a stale reply must not replace the new selection')
+        assert.deepEqual(captured, [])
+        assert.equal(frames.size, 0)
+      }
+    })
+  })
+}
 
 test('copy feedback belongs to the same selection, not a later one', async () => {
   await withSelection(async ({ state, options, render }) => {

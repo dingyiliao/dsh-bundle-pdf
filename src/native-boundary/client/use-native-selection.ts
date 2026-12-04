@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type PointerEvent } from 'react'
 import type { PageView, ReaderSelection } from '../../surfaces/client/viewer/index.js'
+import { selectionPagePoint } from './selection-dom.js'
 import type { createSelectionPages } from './selection-pages.js'
 import { resolveSelection, selectionOnPage, type SelectionEndpoint, type SelectionPage } from './selection.js'
 
@@ -22,23 +23,7 @@ type Drag = {
   preview: ReadonlyMap<number, Fragment>
 }
 const noFragments: ReadonlyMap<number, Fragment> = new Map()
-const interactive = 'button,a,input,textarea,select,summary,[contenteditable="true"]'
 const selectionKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'])
-
-function pdfPoint(element: EventTarget | null, x: number, y: number, views: Map<number, PageView>): Point | undefined {
-  if (!(element instanceof Element) || element.closest(interactive)) return
-  const surface = element.closest<HTMLElement>('[data-pdf-page]')
-  const page = Number(surface?.dataset.pdfPage)
-  const view = views.get(page)
-  if (!view || surface !== view.element) return
-  const bounds = surface.getBoundingClientRect()
-  if (!bounds.width || !bounds.height) return
-  const [pdfX, pdfY] = view.viewport.convertToPdfPoint(
-    (x - bounds.left) * view.viewport.width / bounds.width,
-    (y - bounds.top) * view.viewport.height / bounds.height,
-  )
-  return { page, x: pdfX, y: pdfY, tolerance: Math.min(16, 6 / view.viewport.scale / view.viewport.userUnit) }
-}
 
 function dragPoint(current: Drag, views: Map<number, PageView>): Point | undefined {
   const { root, x, y } = current
@@ -46,7 +31,7 @@ function dragPoint(current: Drag, views: Map<number, PageView>): Point | undefin
   if (x < bounds.left || x >= bounds.right || bounds.height < 2) return
   const insideY = Math.max(bounds.top + 1, Math.min(bounds.bottom - 1, y))
   const element = root.ownerDocument.elementFromPoint(x, insideY)
-  return pdfPoint(element, x, insideY, views)
+  return selectionPagePoint(element, x, insideY, views)
 }
 
 /** Only edge motion while selecting drives continuous frames. */
@@ -174,7 +159,7 @@ export function useNativeSelection(options: {
     if (event.pointerType === 'touch') { fallback(generation.current, pages, revision); return }
     const previous = event.shiftKey ? caret.current?.anchor : undefined
     cancel()
-    const start = pdfPoint(event.target, event.clientX, event.clientY, options.views.current)
+    const start = selectionPagePoint(event.target, event.clientX, event.clientY, options.views.current)
     if (!start) return
     const token = generation.current
     const current: Drag = { root: event.currentTarget, pages, revision, start, anchor: previous, pointerId: event.pointerId,
@@ -269,7 +254,7 @@ export function useNativeSelection(options: {
 
   function onDoubleClick(event: MouseEvent<HTMLDivElement>) {
     if (!pages || revision === undefined || !enabled || !active || event.button !== 0 || !options.canSelect(revision)) return
-    const point = pdfPoint(event.target, event.clientX, event.clientY, options.views.current)
+    const point = selectionPagePoint(event.target, event.clientX, event.clientY, options.views.current)
     if (!point) return
     cancel()
     const token = generation.current
