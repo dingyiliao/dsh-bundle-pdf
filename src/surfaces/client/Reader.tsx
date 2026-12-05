@@ -228,7 +228,9 @@ export function Reader(props: ReaderProps) {
     locationError, replaceConfirm, signatureConfirm, signatureCertified, backToSaveAs, chooseSaveDirectory, submitSaveAs,
     target, targetChecking, reloadConfirm, setReloadConfirm, save, beginSaveAs } = saveFlow
   const beginSaveAsAfterFormFlush = () => { void runAfterFormFlush(beginSaveAs) }
-  const editable = !!snapshot && !snapshot.document.readOnly && !busy && !saveAsPicking && !colorPending
+  const documentEditable = !!snapshot && !snapshot.document.readOnly
+  const editBusy = busy || saveAsPicking || colorPending
+  const editable = documentEditable && !editBusy
   const screenshotCtl = useReaderScreenshot({ pdf: protectedDocument ? null : pdf,
     snapshot: protectedDocument ? null : snapshot,
     tabSignal: tab.signal, displayOwnerToken: displayOwner?.token ?? null, ownerSequence,
@@ -320,59 +322,51 @@ export function Reader(props: ReaderProps) {
     const annotation = selected && !selectedNote ? thread?.root ?? selected : undefined
     return annotation?.rect ? fragmentAnchor([{ page: annotation.page, rect: annotation.rect, quadPoints: annotation.quadPoints ?? [] }]) : null
   }
-  const commentPosition = () => {
+  const commentPosition = (target?: [number, number]) => {
     const annotation = selected && !selectedNote ? thread?.root ?? selected : undefined
     const view = annotation && views.current.get(annotation.page)
     const pageBounds = view?.element.getBoundingClientRect()
-    if (!annotation?.commentPosition || !view || !pageBounds) return null
-    const [x, y] = view.viewport.convertToViewportPoint(...annotation.commentPosition)
+    const point = target ?? annotation?.commentPosition
+    if (!point || !view || !pageBounds) return null
+    const [x, y] = view.viewport.convertToViewportPoint(...point)
     return new DOMRect(pageBounds.left + x * pageBounds.width / view.viewport.width,
       pageBounds.top + y * pageBounds.height / view.viewport.height, 0, 0)
   }
-  const moveCommentCard = async (_delta: { x: number; y: number }, position: { left: number; top: number }) => {
+  const prepareCommentMove = (_delta: { x: number; y: number }, position: { left: number; top: number }) => {
     const annotation = selected && !selectedNote ? thread?.root ?? selected : undefined
     const view = annotation && views.current.get(annotation.page)
     const pageBounds = view?.element.getBoundingClientRect()
-    if (!annotation || !view || !pageBounds) return false
+    if (!annotation || !view || !pageBounds || !pageBounds.width || !pageBounds.height) return
     const point = view.viewport.convertToPdfPoint(
       (position.left - pageBounds.left) * view.viewport.width / pageBounds.width,
       (position.top - pageBounds.top) * view.viewport.height / pageBounds.height,
     )
-    return annotations.moveCommentCard([point[0], point[1]])
+    const target: [number, number] = [point[0], point[1]]
+    return { target, getPosition: () => commentPosition(target), save: () => annotations.moveCommentCard(target) }
   }
-  const noteAnchor = () => {
+  const noteAnchor = (target?: PdfRect) => {
     const annotation = pendingNote ?? selectedNote
     const view = annotation && views.current.get(annotation.page)
     const pageBounds = view?.element.getBoundingClientRect()
-    if (!annotation?.rect || !view || !pageBounds) return null
-    const position = noteMarkerViewportPosition(view.viewport, annotation.rect)
+    const rect = target ?? annotation?.rect
+    if (!rect || !view || !pageBounds) return null
+    const position = noteMarkerViewportPosition(view.viewport, rect)
     const scaleX = pageBounds.width / view.viewport.width, scaleY = pageBounds.height / view.viewport.height
     return new DOMRect(pageBounds.left + position.left * scaleX, pageBounds.top + position.top * scaleY,
       22 * scaleX, 22 * scaleY)
   }
-  const moveNoteCard = async (delta: { x: number; y: number }) => {
+  const prepareNoteMove = (delta: { x: number; y: number }) => {
     const annotation = pendingNote ?? selectedNote
-    if (!annotation?.rect) return false
+    if (!annotation?.rect) return
     const view = views.current.get(annotation.page)
     const pageBounds = view?.element.getBoundingClientRect()
-    if (!view || !pageBounds || pageBounds.width <= 0 || pageBounds.height <= 0) return false
+    if (!view || !pageBounds || pageBounds.width <= 0 || pageBounds.height <= 0) return
     const moved = movePdfNoteRectByMarker(view.viewport, annotation.rect,
       delta.x * view.viewport.width / pageBounds.width,
       delta.y * view.viewport.height / pageBounds.height)
     const cropBox = state.current.snapshot?.document.pages[annotation.page - 1]?.cropBox
-    return annotations.moveNote(cropBox ? clampPdfRectToBounds(moved, cropBox) : moved)
-  }
-  const moveNoteMarker = async (id: string, page: number, delta: { x: number; y: number }) => {
-    const document = state.current.snapshot?.document
-    const annotation = document?.annotations.find(item => item.id === id && item.page === page)
-    const view = views.current.get(page)
-    const pageBounds = view?.element.getBoundingClientRect()
-    if (!annotation?.rect || !view || !pageBounds || pageBounds.width <= 0 || pageBounds.height <= 0) return false
-    const moved = movePdfNoteRectByMarker(view.viewport, annotation.rect,
-      delta.x * view.viewport.width / pageBounds.width,
-      delta.y * view.viewport.height / pageBounds.height)
-    const cropBox = document?.pages[page - 1]?.cropBox
-    return annotations.moveNoteMarker(id, cropBox ? clampPdfRectToBounds(moved, cropBox) : moved)
+    const target = cropBox ? clampPdfRectToBounds(moved, cropBox) : moved
+    return { target, getAnchor: () => noteAnchor(target), save: () => annotations.moveNote(target) }
   }
   const explanationEditorAnchor = () => {
     if (activeExplanationEditor?.kind === 'edit') {
@@ -440,7 +434,7 @@ export function Reader(props: ReaderProps) {
     currentPageCount: () => state.current.snapshot?.document.pageCount, beginNote,
     takeScreenshot: protectedDocument ? () => {} : takeScreenshot,
     selectExplanationRegion, editExplanationQuestion: explanation.editQuestion,
-    selectAnnotation, moveNoteMarker, dismissContext, notifyError, onFormChange: changeFormField })
+    selectAnnotation, moveNoteMarker: annotations.moveNoteMarker, dismissContext, notifyError, onFormChange: changeFormField })
 
   const wheelScale = useCallback((page: number) => {
     const geometry = state.current.snapshot?.document.pages[page - 1]
@@ -518,10 +512,10 @@ export function Reader(props: ReaderProps) {
   const activeModeStatus = readerModeStatus(floatingOptions)
   const overlays = readerOverlayModel({
     explanation, annotations, viewport: scrollRoot, documentPath: snapshot?.path, mode, regionPurpose: regionPurpose.current,
-    editable, readOnly: !!snapshot?.document.readOnly,
+    editable: documentEditable, busy: editBusy, readOnly: !!snapshot?.document.readOnly,
     getExplanationAnchor: explanationEditorAnchor, onEditExplanationQuestion: id => { void editExplanationQuestion(id) },
     getCommentAnchor: commentAnchor, getCommentPosition: commentPosition,
-    getNoteAnchor: noteAnchor, moveNote: moveNoteCard, moveCommentCard,
+    getNoteAnchor: noteAnchor, prepareNoteMove, prepareCommentMove,
     applyComment: () => { void applyComment() }, closeComment: closeCommentEditor,
     applyNote: () => { void applyNote() }, t,
   })
@@ -604,7 +598,7 @@ export function Reader(props: ReaderProps) {
       onStepPage: page => { void jump(page, {}, false) },
       onNavigateDestination: value => { void destination(value) },
       outlineAccess: snapshot ? { documentId: snapshot.id, revision: snapshot.revision, items: snapshot.document.outline,
-        readOnlyReason: snapshot.document.outlineReadOnlyReason, editable: editable && !protectedDocument, busy,
+        readOnlyReason: snapshot.document.outlineReadOnlyReason, editable: documentEditable && !protectedDocument, busy: editBusy,
         change: async (operations, expectedRevision) => !!await act(current => {
           if (current.id !== snapshot.id || current.revision !== expectedRevision) throw new Error(t('reader.sidebar.outlineChanged'))
           return api.change(sessionId, current.id, expectedRevision, operations, tab.signal)

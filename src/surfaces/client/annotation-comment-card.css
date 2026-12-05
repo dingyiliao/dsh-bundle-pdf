@@ -36,7 +36,7 @@
 }
 .dsh-pdf-page-comment-card[data-visible="false"] { visibility: hidden; }
 .dsh-pdf-page-comment-card[data-dragging="true"] { cursor: grabbing; user-select: none; -webkit-user-select: none; }
-.dsh-pdf-page-comment-card[data-moving="true"] { cursor: progress; pointer-events: none; }
+.dsh-pdf-page-comment-card[data-moving="true"] { cursor: progress; }
 .dsh-pdf-page-comment-card:focus-within { border-color: color-mix(in srgb, var(--pdf-accent) 38%, var(--pdf-glass-edge)); }
 .dsh-pdf-page-comment-card[data-card-kind="note"]:focus-within { border-color: var(--pdf-note-border); }
 .dsh-pdf-reader .dsh-pdf-page-comment-card .dsh-pdf-comment-editor {

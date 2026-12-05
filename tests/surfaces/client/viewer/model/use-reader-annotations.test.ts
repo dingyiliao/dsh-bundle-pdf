@@ -236,7 +236,7 @@ test('moving an open draft note changes its anchor rectangle before it is saved'
   await withAnnotations(async ({ state, options, operations }) => {
     await act(async () => state().beginNote(1, [10, 20]))
     const id = state().pendingNote!.id
-    await act(async () => { assert.equal(await state().moveNote([22, 33, 42, 53]), true) })
+    await act(async () => { assert.deepEqual(await state().moveNote([22, 33, 42, 53]), [22, 33, 42, 53]) })
     assert.equal(state().pendingNote?.id, id)
     assert.deepEqual(state().pendingNote?.rect, [22, 33, 42, 53])
     assert.deepEqual(operations, [], 'an unsaved note move stays in its local draft instead of writing early')
@@ -246,10 +246,13 @@ test('moving an open draft note changes its anchor rectangle before it is saved'
 
 test('moving a saved markup comment card writes its page-space position', async () => {
   await withAnnotations(async ({ state, options, render, operations }) => {
-    await render({ ...options, snapshot: snapshot([existing]), pdfAnnotations: [existing] })
+    await render({ ...options, snapshot: snapshot([existing]), pdfAnnotations: [existing], change: async edits => {
+      operations.push(edits)
+      return snapshot([{ ...existing, commentPosition: [74, 119] }])
+    } })
     await act(async () => state().selectAnnotation(existing.id))
     assert.equal(state().canPersistCommentPosition, true)
-    await act(async () => { assert.equal(await state().moveCommentCard([75, 120]), true) })
+    await act(async () => { assert.deepEqual(await state().moveCommentCard([75, 120]), [74, 119]) })
     assert.deepEqual(operations, [[{ type: 'update', id: existing.id, patch: { commentPosition: [75, 120] } }]])
   }, snapshot([existing]))
 })

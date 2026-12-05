@@ -10,6 +10,7 @@ All notable user-visible changes to this project are documented here. Versions f
 
 ### Fixed
 
+- Sticky notes and annotation comment cards stay at their drop position while the move is saved. Card actions and bookmark controls stay in place during a write.
 - Starting or reapplying the PDF plugin leaves saved draft baselines on disk. When a PDF opens, the default JSON backend and file-backed SQLite read its draft and associated baseline by key.
 - Double-clicking a word stops at the edge of its line or at a visible gap between words, even when the extracted PDF text omits the line break or space.
 

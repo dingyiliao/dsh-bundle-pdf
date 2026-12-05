@@ -10,6 +10,7 @@ export interface ReaderCommentEditorProps {
   blockedDeleteIds?: ReadonlySet<string>
   readOnly: boolean
   editable: boolean
+  busy?: boolean
   allowAdditionalComments?: boolean
   movable?: boolean
   comment: string
@@ -26,24 +27,25 @@ export interface ReaderCommentEditorProps {
 
 /** A mark owns one thread; each PDF /IRT reply remains an independent message. */
 export function ReaderCommentEditor(props: ReaderCommentEditorProps) {
-  const { comments, mode, editingCommentId, blockedDeleteIds, readOnly, editable,
+  const { comments, mode, editingCommentId, blockedDeleteIds, readOnly, editable, busy = false,
     allowAdditionalComments = true, movable = true,
     comment, textarea, onComment, onAdd, onEdit, onDeleteComment,
     onApply, onDismiss, onClose, t } = props
   const canWrite = editable && !readOnly
-  return <section className="dsh-pdf-comment-editor" onKeyDown={event => {
+  const disabled = !canWrite || busy
+  return <section className="dsh-pdf-comment-editor" aria-busy={busy} onKeyDown={event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() }
-    else if (event.key === 'Enter' && !event.shiftKey && mode !== 'read' && canWrite && comment.trim()) {
+    else if (event.key === 'Enter' && !event.shiftKey && mode !== 'read' && !disabled && comment.trim()) {
       event.preventDefault(); event.stopPropagation(); onApply()
     }
   }}>
     <header className="dsh-pdf-comment-editor-header">
-      <span className="dsh-pdf-comment-editor-title" data-comment-card-drag-handle="">
+      <span className="dsh-pdf-comment-editor-title" data-comment-card-drag-handle={busy ? undefined : ''}>
         <ToolbarIcon name="comment" />{t('reader.comments')}
       </span>
       <div className="dsh-pdf-comment-editor-header-actions">
-        {movable && <button type="button" className="dsh-pdf-comment-editor-move" data-comment-card-drag-handle=""
-          title={t('reader.moveCommentCard')} aria-label={t('reader.moveCommentCard')}>
+        {movable && <button type="button" className="dsh-pdf-comment-editor-move" data-comment-card-drag-handle={busy ? undefined : ''}
+          title={t('reader.moveCommentCard')} aria-label={t('reader.moveCommentCard')} disabled={busy}>
           <ToolbarIcon name="move" />
         </button>}
         <button type="button" className="dsh-pdf-comment-editor-close" title={t('reader.closeComments')}
@@ -61,17 +63,17 @@ export function ReaderCommentEditor(props: ReaderCommentEditorProps) {
           </div>
           {editing ? <label className="dsh-pdf-comment-editor-field"><span>{t('reader.commentText')}</span>
             <textarea ref={textarea} value={comment} onChange={event => onComment(event.target.value)}
-              disabled={!canWrite} rows={3} /></label>
+              disabled={disabled} rows={3} /></label>
             : <p className="dsh-pdf-comment-message-body">{entry.contents}</p>}
           {editing && entry.hasRichText && <p className="dsh-pdf-comment-format-warning" role="note">
             {t('reader.richTextConversionWarning')}</p>}
           {entry.readOnlyReason && <p className="dsh-pdf-muted">{t(`reader.reason.${entry.readOnlyReason}`)}</p>}
           {mode === 'read' && canWrite && entry.editable && <div className="dsh-pdf-comment-message-actions">
             <button type="button" aria-label={`${t('reader.editComment')}: ${entry.author || t('reader.commentAuthorUnknown')}`}
-              onClick={() => onEdit(entry.id)}>{t('reader.editComment')}</button>
+              disabled={busy} onClick={() => onEdit(entry.id)}>{t('reader.editComment')}</button>
             <button type="button" className="dsh-pdf-comment-editor-delete"
               aria-label={`${t('reader.deleteComment')}: ${entry.author || t('reader.commentAuthorUnknown')}`}
-              disabled={!!entry.replyToId && !!blockedDeleteIds?.has(entry.id)}
+              disabled={busy || !!entry.replyToId && !!blockedDeleteIds?.has(entry.id)}
               title={entry.replyToId && blockedDeleteIds?.has(entry.id)
                 ? t('reader.commentHasReplies') : t('reader.deleteComment')}
               onClick={() => onDeleteComment(entry.id)}><ToolbarIcon name="discard" /></button>
@@ -81,12 +83,12 @@ export function ReaderCommentEditor(props: ReaderCommentEditorProps) {
     </ol>}
     {mode === 'new' && <label className="dsh-pdf-comment-editor-field"><span>{t('reader.commentText')}</span>
       <textarea ref={textarea} value={comment} onChange={event => onComment(event.target.value)}
-        disabled={!canWrite} rows={3} placeholder={t('reader.writeComment')} /></label>}
+        disabled={disabled} rows={3} placeholder={t('reader.writeComment')} /></label>}
     {mode === 'read' ? canWrite && (allowAdditionalComments || !comments.length) && <footer className="dsh-pdf-comment-editor-actions">
-      <button type="button" className="dsh-pdf-comment-editor-add" onClick={onAdd}>{t('reader.addComment')}</button>
+      <button type="button" className="dsh-pdf-comment-editor-add" disabled={busy} onClick={onAdd}>{t('reader.addComment')}</button>
     </footer> : <footer className="dsh-pdf-comment-editor-actions">
       <button type="button" className="dsh-pdf-comment-editor-cancel" onClick={onClose}>{t('reader.cancel')}</button>
-      <button type="button" className="dsh-pdf-comment-editor-apply" disabled={!canWrite || !comment.trim()}
+      <button type="button" className="dsh-pdf-comment-editor-apply" disabled={disabled || !comment.trim()}
         onClick={onApply}>{t('reader.saveComment')}</button>
     </footer>}
   </section>

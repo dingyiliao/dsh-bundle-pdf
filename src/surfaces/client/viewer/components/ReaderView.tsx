@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import type { PdfAnnotation } from '../../../../shared/pdf-types.js'
-import { AnnotationCommentCard } from './AnnotationCommentCard.js'
+import { AnnotationCommentCard, type AnnotationCommentCardProps } from './AnnotationCommentCard.js'
 import { ExplanationQuestionEditor, type ExplanationQuestionEditorProps } from './ExplanationQuestionEditor.js'
 import type { ExplanationToolsProps } from './ExplanationTools.js'
 import type { FloatingStatus } from './FloatingStatusRail.js'
@@ -14,6 +14,11 @@ import { ReaderAnnotationBar, ReaderSelectionBar,
 import { ReaderCommentEditor, type ReaderCommentEditorProps } from './ReaderCommentEditor.js'
 import { ReaderNoteEditor, type ReaderNoteEditorProps } from './ReaderNoteEditor.js'
 import { ReaderToolbar, type ReaderToolbarActions, type ReaderToolbarState } from './ReaderToolbar.js'
+
+type CardBinding = Pick<AnnotationCommentCardProps, 'viewport' | 'getAnchor' | 'placement' | 'prepareMove'> & {
+  key: string
+  onVisible(): void
+}
 
 export interface ReaderViewProps {
   t(key: string): string
@@ -35,22 +40,12 @@ export interface ReaderViewProps {
   alerts: ReaderAlertsProps
   floating: { statuses: readonly FloatingStatus[]; mode?: ReaderModeStatus | null; explanation?: ExplanationToolsProps }
   question?: { key: string; props: ExplanationQuestionEditorProps }
-  comment?: {
-    key: string
-    viewport: HTMLElement | null
-    getAnchor(): DOMRect | null
+  comment?: CardBinding & {
     getPosition?(): DOMRect | null
-    onMove?(delta: { x: number; y: number }, position: { left: number; top: number }): boolean | Promise<boolean>
-    onVisible(): void
     editor: ReaderCommentEditorProps
   }
-  note?: {
-    key: string
+  note?: CardBinding & {
     sizeKey: string
-    viewport: HTMLElement | null
-    getAnchor(): DOMRect | null
-    onVisible(): void
-    onMove(delta: { x: number; y: number }): boolean | Promise<boolean>
     noteColor: string
     editor: ReaderNoteEditorProps
   }
@@ -120,11 +115,11 @@ export function ReaderView(props: ReaderViewProps) {
       <div className="dsh-pdf-content" aria-label={t('reader.sidebar.pdfContent')}>
         {question && <ExplanationQuestionEditor key={question.key} {...question.props} />}
         {comment && <AnnotationCommentCard key={comment.key} viewport={comment.viewport} getAnchor={comment.getAnchor}
-          getPosition={comment.getPosition} onMove={comment.onMove} label={t('reader.commentText')} onVisible={comment.onVisible}>
+          getPosition={comment.getPosition} placement={comment.placement} prepareMove={comment.prepareMove} label={t('reader.commentText')} onVisible={comment.onVisible}>
           <ReaderCommentEditor {...comment.editor} />
         </AnnotationCommentCard>}
         {note && <AnnotationCommentCard key={note.key} viewport={note.viewport} getAnchor={note.getAnchor}
-          label={t('reader.note')} onVisible={note.onVisible} onMove={note.onMove} connector={false}
+          label={t('reader.note')} onVisible={note.onVisible} placement={note.placement} prepareMove={note.prepareMove} connector={false}
           cardKind="note" noteColor={note.noteColor} sizeKey={note.sizeKey} resizeLabel={t('reader.resizeNote')}>
           <ReaderNoteEditor {...note.editor} />
         </AnnotationCommentCard>}

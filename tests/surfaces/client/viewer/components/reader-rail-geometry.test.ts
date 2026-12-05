@@ -500,3 +500,108 @@ test('expanded reading-sidebar limits deduct the measured tool rail and retain 1
     assert.equal(sidebar.style.getPropertyValue('--pdf-sidebar-width'), '56px', 'an extremely narrow host retains the full narrow control rail rather than clipping its buttons')
   })
 })
+
+test('a note previews its new side before release and follows its page while the move is being saved', async () => {
+  await withReader(async ({ reader, viewport, dom, render, flushFrames }) => {
+    viewport.getBoundingClientRect = reader.getBoundingClientRect
+    let placement = [500, 150], scroll = 0, writes = 0
+    let acknowledge!: (position: number[]) => void
+    const reply = new Promise<number[]>(resolve => { acknowledge = resolve })
+    const anchor = ([x, y]: number[]) => rect(x, y - scroll, 20, 20)
+    const paint = () => render(React.createElement(AnnotationCommentCard, {
+      viewport, placement, getAnchor: () => anchor(placement), label: 'Note', cardKind: 'note', connector: false,
+      children: React.createElement('button', { 'data-comment-card-drag-handle': '' }),
+      prepareMove(delta) {
+        const target = [placement[0] + delta.x, placement[1] + delta.y]
+        return { target, getAnchor: () => anchor(target), save: () => { writes++; return reply } }
+      },
+    }))
+    await paint()
+    const card = reader.querySelector<HTMLElement>('[data-card-kind="note"]')!
+    const place = () => [parseFloat(card.style.left), parseFloat(card.style.top)]
+    const pointer = (type: string, x: number, y: number) => {
+      const event = new dom.MouseEvent(type, { bubbles: true, clientX: x, clientY: y })
+      Object.defineProperty(event, 'pointerId', { value: 1 })
+      card.querySelector('button')!.dispatchEvent(event)
+    }
+    assert.deepEqual(place(), [468, 106])
+    await act(async () => { pointer('pointerdown', 550, 180); pointer('pointermove', 630, 200) })
+    await flushFrames()
+    assert.deepEqual(place(), [238, 126], 'the target anchor already places the note to its left')
+    assert.equal(writes, 0)
+    await act(async () => pointer('pointerup', 630, 200))
+    assert.equal(writes, 1)
+    scroll = 16
+    await act(async () => { viewport.dispatchEvent(new dom.Event('scroll')) })
+    await flushFrames()
+    assert.deepEqual(place(), [238, 110])
+    placement = [580, 170]
+    await paint()
+    assert.deepEqual(place(), [238, 110], 'applying the same snapshot adds no drag offset')
+    await act(async () => acknowledge(placement))
+    assert.deepEqual(place(), [238, 110])
+    assert.equal(card.dataset.moving, undefined)
+    await act(async () => { pointer('pointerdown', 300, 200); pointer('pointermove', 300, 900) })
+    await flushFrames()
+    assert.equal(card.dataset.visible, 'true', 'dragging beyond a partially visible page keeps the note reachable')
+    assert.ok(place()[1] + 40 + card.offsetHeight <= 440)
+  })
+})
+
+test('first comment placement stays at the displayed edge through acknowledgement, correction and failure', async () => {
+  await withReader(async ({ reader, viewport, dom, render }) => {
+    viewport.getBoundingClientRect = reader.getBoundingClientRect
+    let placement: readonly number[] | undefined
+    let resolveMove!: (actual?: readonly number[]) => void
+    let prepared: readonly number[] | undefined
+    const paint = () => render(React.createElement(AnnotationCommentCard, {
+      viewport, placement, getAnchor: () => rect(100, 150, 20, 20),
+      getPosition: () => placement ? rect(placement[0], placement[1], 0, 0) : null,
+      label: 'Comment', children: React.createElement('button', { 'data-comment-card-drag-handle': '' }),
+      prepareMove(_delta, position) {
+        const target = [position.left, position.top]
+        prepared = target
+        return { target, getPosition: () => rect(target[0], target[1], 0, 0),
+          save: () => new Promise(resolve => { resolveMove = resolve }) }
+      },
+    }))
+    await paint()
+    const card = reader.querySelector<HTMLElement>('[data-card-kind="comment"]')!
+    const place = () => [parseFloat(card.style.left), parseFloat(card.style.top)]
+    card.getBoundingClientRect = () => rect(30 + place()[0], 40 + place()[1], card.offsetWidth, card.offsetHeight)
+    // The card has no saved position and is touching the reader's top edge.
+    viewport.getBoundingClientRect = () => rect(30, 141, 780, 299)
+    await paint()
+    const key = async (key: string) => {
+      await act(async () => card.querySelector('button')!.dispatchEvent(new dom.KeyboardEvent('keydown',
+        { bubbles: true, cancelable: true, shiftKey: true, key })))
+    }
+    await key('ArrowUp')
+    assert.deepEqual(prepared, [132, 153], 'the first persisted position uses the bounded top-left of the card')
+    const first = place()
+    await act(async () => resolveMove(prepared))
+    assert.equal(card.dataset.moving, 'true', 'an early reply retains the draft until the PDF position arrives')
+    assert.deepEqual(place(), first)
+    placement = prepared
+    await paint()
+    assert.deepEqual(place(), first)
+    assert.equal(card.dataset.moving, undefined)
+
+    await key('ArrowUp')
+    await act(async () => resolveMove(placement))
+    assert.deepEqual(place(), first)
+    assert.equal(card.dataset.moving, undefined, 'a clamped no-op completes without a new snapshot')
+
+    await key('ArrowRight')
+    assert.deepEqual(place(), [first[0] + 10, first[1]])
+    await act(async () => resolveMove(undefined))
+    assert.deepEqual(place(), first, 'a rejected move restores the displayed working-copy position')
+    await key('ArrowRight')
+    const corrected = [placement![0] + 4, placement![1]]
+    await act(async () => resolveMove(corrected))
+    placement = corrected
+    await paint()
+    assert.deepEqual(place(), [first[0] + 4, first[1]], 'Host correction is applied once')
+    assert.equal(card.dataset.moving, undefined)
+  })
+})

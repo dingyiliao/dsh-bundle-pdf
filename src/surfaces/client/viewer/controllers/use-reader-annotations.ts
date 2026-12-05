@@ -369,28 +369,29 @@ export function useReaderAnnotations(options: ReaderAnnotationsOptions) {
     setNoteText(noteText.trim())
     setNoteCardOpen(true)
   }
-  const moveNote = async (rect: PdfRect): Promise<boolean> => {
-    if (operationLock.current || snapshot?.document.readOnly) return false
-    if (pendingNote) {
-      setPendingNote(current => current ? { ...current, rect: [...rect] } : current)
-      return true
-    }
-    if (!selectedNote?.editable) return false
-    return !!await change([{ type: 'update', id: selectedNote.id, patch: { rect } }])
-  }
-  const moveNoteMarker = async (id: string, rect: PdfRect): Promise<boolean> => {
+  const moveNoteMarker = async (id: string, rect: PdfRect): Promise<PdfRect | undefined> => {
     const document = currentSnapshot()?.document
     const note = document?.annotations.find(annotation => annotation.id === id)
-    if (operationLock.current || document?.readOnly || !note?.editable || !isStandaloneNote(note)) return false
-    return !!await change([{ type: 'update', id, patch: { rect } }])
+    if (operationLock.current || document?.readOnly || !note?.editable || !isStandaloneNote(note)) return
+    const next = await change([{ type: 'update', id, patch: { rect } }])
+    return next?.document.annotations.find(annotation => annotation.id === id)?.rect
+  }
+  const moveNote = async (rect: PdfRect): Promise<PdfRect | undefined> => {
+    if (operationLock.current || snapshot?.document.readOnly) return
+    if (pendingNote) {
+      setPendingNote(current => current ? { ...current, rect: [...rect] } : current)
+      return rect
+    }
+    return selectedNote && moveNoteMarker(selectedNote.id, rect)
   }
   const commentRoot = thread?.root
   const canPersistCommentPosition = !!commentRoot && commentRoot.subtype !== 'Text' && commentRoot.subtype !== 'Popup'
     && !commentRoot.replyToId && !!commentRoot.editable && !snapshot?.document.readOnly && !snapshot?.document.encrypted
     && !!snapshot?.document.annotations.some(annotation => annotation.id === commentRoot.id)
-  const moveCommentCard = async (position: [number, number]): Promise<boolean> => {
-    if (!canPersistCommentPosition || !commentRoot || operationLock.current) return false
-    return !!await change([{ type: 'update', id: commentRoot.id, patch: { commentPosition: position } }])
+  const moveCommentCard = async (position: [number, number]): Promise<[number, number] | undefined> => {
+    if (!canPersistCommentPosition || !commentRoot || operationLock.current) return
+    const next = await change([{ type: 'update', id: commentRoot.id, patch: { commentPosition: position } }])
+    return next?.document.annotations.find(mark => mark.id === commentRoot.id)?.commentPosition
   }
   const deleteNote = async () => {
     if (!selectedNote?.editable || snapshot?.document.readOnly || operationLock.current) return

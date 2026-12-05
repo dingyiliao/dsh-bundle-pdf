@@ -46,7 +46,7 @@ export interface PageProps {
   onDestination(destination: unknown): void
   onNamedAction(action: string): void
   onAnnotation(id: string, intent?: 'select' | 'comment' | 'note'): void
-  onMoveNoteMarker?(id: string, page: number, delta: { x: number; y: number }): Promise<boolean>
+  onMoveNoteMarker?(id: string, rect: PdfRect): Promise<PdfRect | undefined>
   onBackground?(): void
   onRegion(page: number, geometry: { rect: PdfRect; quadPoints: number[] }): void
   onNote(page: number, point: number[]): void
@@ -417,7 +417,7 @@ export function Page(props: PageProps) {
       {near && viewport && props.formFields?.length && props.onFormChange
         ? <FormWidgets page={geometry.page} viewport={viewport} fields={props.formFields} onChange={props.onFormChange} /> : null}
       <PageContextOverlays near={near} textActive={browserTextActive} viewport={viewport} width={width} height={height}
-        pageNumber={geometry.page} mode={props.mode} annotations={props.annotations} selectedAnnotation={props.selectedAnnotation}
+        geometry={geometry} mode={props.mode} annotations={props.annotations} selectedAnnotation={props.selectedAnnotation}
         selection={props.selection} explanationExcerpts={props.explanationExcerpts} explanationDraft={props.explanationDraft}
         ocrWords={visibleOcrWords} ocrHost={ocrHost} keyboardLinks={keyboardLinks} drag={drag}
         followLink={followLink} onAnnotation={props.onAnnotation} onMoveNoteMarker={props.onMoveNoteMarker}

@@ -11,14 +11,15 @@ export interface ReaderOverlayModelOptions {
   mode: 'text' | 'region' | 'note'
   regionPurpose: 'explanation' | 'screenshot' | null
   editable: boolean
+  busy: boolean
   readOnly: boolean
   getExplanationAnchor(): DOMRect | null
   onEditExplanationQuestion(id: string): void
   getCommentAnchor(): DOMRect | null
   getCommentPosition(): DOMRect | null
   getNoteAnchor(): DOMRect | null
-  moveNote(delta: { x: number; y: number }): boolean | Promise<boolean>
-  moveCommentCard(delta: { x: number; y: number }, position: { left: number; top: number }): boolean | Promise<boolean>
+  prepareNoteMove: NonNullable<ReaderViewProps['note']>['prepareMove']
+  prepareCommentMove: NonNullable<ReaderViewProps['comment']>['prepareMove']
   applyComment(): void
   closeComment(): void
   applyNote(): void
@@ -32,7 +33,7 @@ type OverlayModel = Pick<ReaderViewProps, 'question' | 'comment' | 'note'> & {
 /** Convert feature-owned draft/editor state into anchored overlay bindings. */
 export function readerOverlayModel(options: ReaderOverlayModelOptions): OverlayModel {
   const { explanation, annotations, viewport, documentPath, mode, regionPurpose, editable, readOnly,
-    getExplanationAnchor, onEditExplanationQuestion, getCommentAnchor, getCommentPosition, getNoteAnchor, moveNote, moveCommentCard,
+    getExplanationAnchor, onEditExplanationQuestion, getCommentAnchor, getCommentPosition, getNoteAnchor, prepareNoteMove, prepareCommentMove,
     applyComment, closeComment, applyNote, t } = options
   const { active, editor, sending, saving, imageAvailability } = explanation
   const { selected, selectedNote, pendingNote, commentCardOpen, noteCardOpen, noteMode, noteText,
@@ -66,13 +67,13 @@ export function readerOverlayModel(options: ReaderOverlayModelOptions): OverlayM
   const commentBinding = commentCardOpen && selected && selected.subtype !== 'Text' ? {
     key: selected.id,
     viewport, getAnchor: getCommentAnchor, getPosition: getCommentPosition,
-    onMove: annotations.canPersistCommentPosition ? (delta: { x: number; y: number }, position: { left: number; top: number }) =>
-      moveCommentCard(delta, position) : undefined,
+    placement: (thread?.root ?? selected).commentPosition,
+    prepareMove: annotations.canPersistCommentPosition ? prepareCommentMove : undefined,
     onVisible: annotations.onCommentCardVisible,
     editor: {
       comments: thread?.comments ?? [], mode: commentMode, editingCommentId,
       blockedDeleteIds: annotations.blockedCommentDeleteIds,
-      readOnly, editable: editable && !!selected.editable,
+      readOnly, editable: editable && !!selected.editable, busy: options.busy,
       allowAdditionalComments: annotations.supportsCommentReplies,
       movable: annotations.canPersistCommentPosition,
       comment, textarea: commentTextarea,
@@ -86,9 +87,9 @@ export function readerOverlayModel(options: ReaderOverlayModelOptions): OverlayM
     key: selectedNote?.id ?? pendingNote!.id,
     sizeKey: JSON.stringify([documentPath ?? '', selectedNote?.id ?? pendingNote!.id]),
     viewport, getAnchor: getNoteAnchor, onVisible: annotations.onNoteCardVisible,
-    onMove: moveNote, noteColor,
+    placement: (pendingNote ?? selectedNote)?.rect, prepareMove: prepareNoteMove, noteColor,
     editor: {
-      note: selectedNote, mode: noteMode, readOnly,
+      note: selectedNote, mode: noteMode, readOnly, busy: options.busy,
       editable: editable && (!!pendingNote || !!selectedNote?.editable),
       value: noteText, color: noteColor, textarea: noteTextarea,
       onChange: annotations.setNoteText, onEdit: annotations.editNote,

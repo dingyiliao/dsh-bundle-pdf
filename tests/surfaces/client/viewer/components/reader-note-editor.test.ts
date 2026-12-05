@@ -69,6 +69,12 @@ test('note textarea submits on Enter, preserves Shift+Enter, and Escape cancels'
     assert.equal(newline.defaultPrevented, false)
     assert.deepEqual(actions, ['save'])
 
+    await act(async () => root.render(React.createElement(ReaderNoteEditor, props({
+      value: 'A note', busy: true, onSave: () => actions.push('save'), onCancel: () => actions.push('cancel'),
+    }))))
+    await act(async () => editor.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    assert.deepEqual(actions, ['save'], 'Enter cannot submit while the previous write is pending')
+
     const escape = new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     await act(async () => editor.dispatchEvent(escape))
     assert.equal(escape.defaultPrevented, true)

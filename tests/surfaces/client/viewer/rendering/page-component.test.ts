@@ -5,7 +5,7 @@ import React, { act } from 'react'
 import { Page, type PageProps } from '../../../../../src/surfaces/client/viewer/rendering/Page.tsx'
 import { NativeViewport } from '../../../../../src/shared/geometry/native-viewport.ts'
 import type { NativeDocument, NativePage } from '../../../../../src/surfaces/client/viewer/rendering/document.ts'
-import type { PdfAnnotation, PdfPageInfo } from '../../../../../src/shared/pdf-types.ts'
+import type { PdfAnnotation, PdfPageInfo, PdfRect } from '../../../../../src/shared/pdf-types.ts'
 import type { PdfOcrTextPart } from '../../../../../src/engines/ocr/sdk/mapping.ts'
 
 const geometry: PdfPageInfo = { page: 1, cropBox: [0, 0, 300, 400], rotation: 0, userUnit: 1 }
@@ -198,14 +198,12 @@ test('page renders OCR text, repaired markup, note marker and native keyboard li
   })
 })
 
-test('note marker cancels an unfinished drag and persists accessible keyboard movement', async () => {
+test('note marker cancels an unfinished drag and holds a keyboard move until its confirmed snapshot renders', async () => {
   await withPage(async ({ mount, render, pointer, flush, dom }) => {
-    const moved: Array<{ x: number; y: number }> = []
-    const noteAnnotation = annotation('move-note', 'Text', [100, 200, 120, 220], { contents: 'Move me' })
-    await render({ annotations: [noteAnnotation], onMoveNoteMarker: async (_id, _page, delta) => {
-      moved.push(delta)
-      return true
-    } })
+    const moved: PdfRect[] = []
+    const noteAnnotation = annotation('move-note', 'Text', [100, 200, 122, 222], { contents: 'Move me' })
+    const onMoveNoteMarker = async (_id: string, rect: PdfRect) => { moved.push(rect); return rect }
+    await render({ annotations: [noteAnnotation], onMoveNoteMarker })
     const note = mount.querySelector<HTMLButtonElement>('.dsh-pdf-note-marker')!
     const layer = note.parentElement!
     layer.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 300, bottom: 400,
@@ -224,7 +222,13 @@ test('note marker cancels an unfinished drag and persists accessible keyboard mo
       await new Promise(resolve => setTimeout(resolve, 5))
     })
     await flush()
-    assert.deepEqual(moved, [{ x: -2, y: 0 }])
+    assert.deepEqual(moved, [[98, 200, 120, 222]])
+    assert.equal(note.style.left, '98px', 'the acknowledged marker stays at the drop point before the snapshot arrives')
+    await render({ annotations: [{ ...noteAnnotation, rect: moved[0] }], onMoveNoteMarker })
+    assert.equal(note.style.left, '98px')
+    assert.equal(note.style.transform, '')
+    await render({ annotations: [noteAnnotation], onMoveNoteMarker })
+    assert.equal(note.style.left, '100px', 'undo uses the updated snapshot after handoff')
   })
 })
 

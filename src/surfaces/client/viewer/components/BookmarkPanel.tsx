@@ -181,7 +181,7 @@ export function BookmarkPanel({ pdf, active, fileVisible = true, viewState, curr
         <button type="button" aria-label={t('reader.dismiss')} onClick={editing.clearError}>×</button>
       </div>}
     </>}
-    scrollProps={{ className: 'dsh-pdf-bookmark-scroll', role: 'tree', 'aria-label': t('reader.sidebar.bookmarks'),
+    scrollProps={{ className: 'dsh-pdf-bookmark-scroll', role: 'tree', 'aria-busy': editing.busy, 'aria-label': t('reader.sidebar.bookmarks'),
       onScroll: event => {
         if (!shown || !hasOutline) return
         view.scrollTop = event.currentTarget.scrollTop

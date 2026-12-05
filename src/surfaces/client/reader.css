@@ -69,7 +69,10 @@ body[data-ds-dark-theme] .dsh-pdf-reader {
 .dsh-pdf-reader button { padding: 4px 8px; cursor: pointer; white-space: nowrap; }
 .dsh-pdf-reader button:hover:not(:disabled), .dsh-pdf-reader button[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-pdf-reader button:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
-.dsh-pdf-reader button:disabled { cursor: default; opacity: .45; }
+.dsh-pdf-reader button:disabled { cursor: default; }
+/* Keep a move's transient write lock from flashing the card or revealing the grip on every bookmark row. */
+.dsh-pdf-reader button:disabled:where(:not(.dsh-pdf-page-comment-card[data-moving="true"] button,
+  .dsh-pdf-bookmark-scroll[aria-busy="true"] .dsh-pdf-outline-grip, .dsh-pdf-bookmark-scroll[aria-busy="true"] .dsh-pdf-outline-more)) { opacity: .45; }
 /* Mutations briefly disable toolbar actions to prevent conflicting writes.
    Keep their appearance stable during that lock; muted ink communicates the
    disabled state without dimming the whole glass control and reading as flash. */

@@ -112,6 +112,10 @@ test('comment textarea submits on Enter, keeps Shift+Enter for newlines, and Esc
     assert.equal(newline.defaultPrevented, false)
     assert.deepEqual(actions, ['apply'])
 
+    await render({ ...props, comment: 'A comment', busy: true })
+    await act(async () => editor.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    assert.deepEqual(actions, ['apply'], 'Enter cannot submit while the previous write is pending')
+
     const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     await act(async () => editor.dispatchEvent(escape))
     assert.equal(escape.defaultPrevented, true)

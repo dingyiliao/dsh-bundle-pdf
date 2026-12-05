@@ -28,7 +28,7 @@ test('context layers keep note, comment, explanation and region targets distinct
   const comment: PdfAnnotation = { id: 'comment-1', page: 1, subtype: 'Highlight', rect: [40, 50, 80, 70],
     flags: 0, supported: true, editable: true, contents: 'Please explain this.' }
   const html = renderToStaticMarkup(React.createElement(PageContextOverlays, {
-    near: true, textActive: false, viewport, width: 300, height: 400, pageNumber: 1, mode: 'text',
+    near: true, textActive: false, viewport, width: 300, height: 400, geometry, mode: 'text',
     annotations: [note, comment], selection: { kind: 'region', revision: 1, text: '',
       fragments: [{ page: 1, rect: [80, 100, 120, 140] as [number, number, number, number], quadPoints: [] }] },
     explanationExcerpts: [{ id: 'question-1', kind: 'text', question: 'Why?', text: 'sample',
@@ -48,7 +48,7 @@ test('a note marker uses the PDF annotation color', () => {
   const note: PdfAnnotation = { id: 'blue-note', page: 1, subtype: 'Text', rect: [10, 20, 30, 40],
     color: [0.2, 0.4, 0.8], flags: 4, supported: true, editable: true }
   const html = renderToStaticMarkup(React.createElement(PageContextOverlays, {
-    near: true, textActive: false, viewport, width: 300, height: 400, pageNumber: 1, mode: 'text',
+    near: true, textActive: false, viewport, width: 300, height: 400, geometry, mode: 'text',
     annotations: [note], selection: null, ocrWords: [], ocrHost: React.createRef<HTMLDivElement>(),
     keyboardLinks: [], drag: null, followLink() {}, onAnnotation() {}, t: key => key,
   }))
@@ -59,7 +59,7 @@ test('opening a standalone note replaces its page marker without showing a selec
   const note: PdfAnnotation = { id: 'note-open', page: 1, subtype: 'Text', rect: [10, 20, 30, 40],
     flags: 0, supported: true, editable: true, contents: 'A standalone note' }
   const html = renderToStaticMarkup(React.createElement(PageContextOverlays, {
-    near: true, textActive: false, viewport, width: 300, height: 400, pageNumber: 1, mode: 'text',
+    near: true, textActive: false, viewport, width: 300, height: 400, geometry, mode: 'text',
     annotations: [note], selectedAnnotation: note.id, selection: null, ocrWords: [],
     ocrHost: React.createRef<HTMLDivElement>(), keyboardLinks: [], drag: null,
     followLink() {}, onAnnotation() {}, t: key => key,
@@ -75,7 +75,7 @@ test('external replies create one page comment marker on their parent markup', (
     replyToId: root.id, contents: 'Imported reply', flags: 4, supported: true, editable: true }
   const second: PdfAnnotation = { ...first, id: 'reply-2', replyToId: first.id, contents: 'Nested' }
   const html = renderToStaticMarkup(React.createElement(PageContextOverlays, {
-    near: true, textActive: false, viewport, width: 300, height: 400, pageNumber: 1, mode: 'text',
+    near: true, textActive: false, viewport, width: 300, height: 400, geometry, mode: 'text',
     annotations: [root, first, second], selection: null, ocrWords: [], ocrHost: React.createRef<HTMLDivElement>(),
     keyboardLinks: [], drag: null, followLink() {}, onAnnotation() {}, t: key => key,
   }))

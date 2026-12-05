@@ -1396,16 +1396,41 @@ test('Reader persists comment placement and independently moves the sticky-note 
       color: [1, 1, 0] as [number, number, number], contents: 'Review this later', flags: 0, supported: true, editable: true }
     let current = fixtureSnapshot({ document: { ...fixtureSnapshot().document, annotations: [highlight, note] } })
     const writes: Parameters<PdfClientApi['change']>[3][] = []
+    let acknowledgement: ReturnType<typeof pendingRead<void>> | undefined
     api.open = async () => current
     api.change = async (_session, id, revision, operations) => {
       assert.equal(id, current.id); assert.equal(revision, current.revision)
       writes.push(operations)
+      await acknowledgement?.promise
       current = { ...current, revision: revision + 1, dirty: true, canUndo: true,
         document: { ...current.document, annotations: current.document.annotations.map(annotation => {
           const update = operations.find(operation => operation.type === 'update' && operation.id === annotation.id)
           return update?.type === 'update' ? { ...annotation, ...update.patch } : annotation
         }) } }
       return current
+    }
+    const moveOpenCard = async (label: string, key: string) => {
+      const card = container.querySelector<HTMLElement>('.dsh-pdf-page-comment-card')!
+      const actions = [...card.querySelectorAll<HTMLButtonElement>('section button')]
+      const move = card.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+      const close = card.querySelector<HTMLButtonElement>('.dsh-pdf-comment-editor-close')!
+      const press = () => move.dispatchEvent(new dom.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      const before = writes.length
+      acknowledgement = pendingRead<void>()
+      await act(async () => { press() })
+      await waitForReader(() => writes.length === before + 1, 'the card move did not reach the Host')
+      for (const button of actions) {
+        assert.equal(card.contains(button), true, 'committing a move preserves each editing control')
+        assert.equal(button.disabled, button !== close, 'only closing stays available while a write is pending')
+      }
+      await act(async () => { press() })
+      assert.equal(writes.length, before + 1)
+      await act(async () => { acknowledgement!.resolve() })
+      acknowledgement = undefined
+      for (const button of actions) {
+        assert.equal(card.contains(button), true)
+        assert.equal(button.disabled, false)
+      }
     }
     try {
       await render(props)
@@ -1415,16 +1440,14 @@ test('Reader persists comment placement and independently moves the sticky-note 
       await act(async () => { row.click() })
       await waitForReader(() => container.querySelector<HTMLElement>('.dsh-pdf-page-comment-card')?.dataset.visible === 'true',
         'the comment did not attach to its real page anchor')
-      await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="reader.moveCommentCard"]')!
-        .dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })) })
+      await moveOpenCard('reader.moveCommentCard', 'ArrowRight')
       await waitForReader(() => writes.length === 1, 'moving the comment did not reach the shared mutation API')
       assert.deepEqual(writes[0], [{ type: 'update', id: highlight.id, patch: { commentPosition: [252, 300] } }])
       await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="reader.closeComments"]')!.click() })
       const marker = () => container.querySelector<HTMLButtonElement>('[data-pdf-note-id="standalone-note"]')!
       await act(async () => { marker().click() })
       await waitForReader(() => container.querySelector<HTMLElement>('[data-card-kind="note"]')?.dataset.visible === 'true', 'the note card did not open at its marker')
-      await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="reader.moveNoteCard"]')!
-        .dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+      await moveOpenCard('reader.moveNoteCard', 'ArrowDown')
       await waitForReader(() => writes.length === 2, 'moving the note card did not persist its PDF anchor')
       const moved = current.document.annotations.find(annotation => annotation.id === note.id)!.rect!
       assert.equal(moved[0], 100); assert.equal(moved[2], 180)
@@ -1443,6 +1466,38 @@ test('Reader persists comment placement and independently moves the sticky-note 
       await waitForReader(() => !!container.querySelector('[data-card-kind="note"]'), 'the moved marker did not reopen its note')
       assert.match(container.querySelector('.dsh-pdf-note-body')?.textContent ?? '', /Review this later/)
     } finally { restore() }
+  })
+})
+
+test('Reader preserves visible bookmark controls while a reorder waits for the Host', async () => {
+  await withReader(async ({ container, render, props, api, dom }) => {
+    const first = { id: 'first', title: 'First', page: 1, children: [] }
+    const second = { id: 'second', title: 'Second', page: 1, children: [] }
+    let current = fixtureSnapshot({ document: { ...fixtureSnapshot().document, outline: [first, second] } })
+    const ack = pendingRead<WorkspaceSnapshot>()
+    const writes: Parameters<PdfClientApi['change']>[3][] = []
+    api.open = async () => current
+    api.native.outline = async () => current.document.outline!.map(item => ({ id: item.id, title: item.title, items: [] }))
+    api.change = async (_session, _id, _revision, changes) => {
+      writes.push(changes)
+      current = await ack.promise
+      return current
+    }
+    await render(props)
+    await act(async () => { container.querySelector<HTMLButtonElement>('[role="tab"][aria-label="reader.sidebar.bookmarks"]')!.click() })
+    await waitForReader(() => !!container.querySelector('[data-outline-id="second"]'), 'bookmark rows did not appear')
+    const row = container.querySelector<HTMLElement>('[data-outline-id="second"]')!
+    const move = () => row.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }))
+    const controls = [...container.querySelectorAll<HTMLButtonElement>('.dsh-pdf-outline-grip, .dsh-pdf-outline-more')]
+    assert.equal(controls.length, 4)
+    await act(async () => { move() })
+    assert.deepEqual(writes, [[{ type: 'outline-move', id: 'second', parentId: undefined, index: 0 }]])
+    for (const button of controls) assert.ok(button.isConnected && button.disabled)
+    await act(async () => { move() })
+    assert.equal(writes.length, 1)
+    await act(async () => { ack.resolve({ ...current, revision: 2, document: { ...current.document, outline: [second, first] } }) })
+    await waitForReader(() => container.querySelector('[data-outline-id]') === row, 'the Host-confirmed order did not appear')
+    for (const button of controls) assert.ok(button.isConnected && !button.disabled)
   })
 })
 

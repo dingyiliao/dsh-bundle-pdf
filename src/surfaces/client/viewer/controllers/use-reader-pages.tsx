@@ -47,7 +47,7 @@ export interface ReaderPagesOptions {
   selectExplanationRegion(page: number, region: Region): boolean
   editExplanationQuestion(id: string, marker: HTMLElement): void
   selectAnnotation(id: string, intent?: 'select' | 'comment'): void
-  moveNoteMarker(id: string, page: number, delta: { x: number; y: number }): Promise<boolean>
+  moveNoteMarker(id: string, rect: PdfRect): Promise<PdfRect | undefined>
   dismissContext(): void
   notifyError(error: unknown): void
 }

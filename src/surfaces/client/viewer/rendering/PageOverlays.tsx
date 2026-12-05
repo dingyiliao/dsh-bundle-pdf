@@ -1,11 +1,12 @@
-import React, { memo, useEffect, useMemo, useRef, type RefObject } from 'react'
-import type { PdfAnnotation, PdfRect } from '../../../../shared/pdf-types.js'
+import React, { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { PdfAnnotation, PdfPageInfo, PdfRect } from '../../../../shared/pdf-types.js'
 import { DEFAULT_HIGHLIGHT_OPACITY } from '../../../../shared/pdf-types.js'
 import type { PdfOcrTextPart } from '../../../../engines/ocr/sdk/index.js'
 import type { ExplanationExcerpt } from '../../../../layers/facade/explanation/index.js'
 import { annotationPolygons, markupOverlappingPatches, pendingMarkupAnnotations, visibleAnnotation,
   type AnnotationPoint } from '../model/reader-annotations.js'
-import { colorToHex, noteMarkerViewportPosition, pdfRectToViewport, type PageViewport, type ReaderSelection } from '../model/reader-selection.js'
+import { clampPdfRectToBounds, colorToHex, movePdfNoteRectByMarker, noteMarkerViewportPosition,
+  pdfRectToViewport, type PageViewport, type ReaderSelection } from '../model/reader-selection.js'
 import { namedLinkAction, safeLinkUrl, type PdfLink } from '../model/reader-links.js'
 import { mergeSelectionRects } from '../model/selection-highlight.js'
 import { createAnnotationThreadIndex, isStandaloneNote } from '../model/annotation-thread.js'
@@ -42,30 +43,29 @@ function screenRect(viewport: PageViewport, rect: readonly number[]) {
     width: Math.abs(value[2] - value[0]), height: Math.abs(value[3] - value[1]) }
 }
 
-function NoteMarker({ annotation, viewport, width, height, pageNumber, onOpen, onMove, label }: {
+function NoteMarker({ annotation, viewport, width, height, cropBox, onOpen, onMove, label }: {
   annotation: PdfAnnotation
   viewport: PageViewport
   width: number
   height: number
-  pageNumber: number
+  cropBox: PdfRect
   onOpen(id: string): void
-  onMove?(id: string, page: number, delta: { x: number; y: number }): Promise<boolean>
+  onMove?(id: string, rect: PdfRect): Promise<PdfRect | undefined>
   label: string
 }) {
-  const marker = useRef<HTMLButtonElement>(null)
   const drag = useRef<{ pointerId: number; x: number; y: number; left: number; top: number;
     scaleX: number; scaleY: number; maxX: number; maxY: number; moved: boolean; deltaX: number; deltaY: number } | null>(null)
   const suppressClick = useRef(false)
   const moving = useRef(false)
-  const { left, top } = noteMarkerViewportPosition(viewport, annotation.rect!, NOTE_MARKER_SIZE)
-  const rectKey = annotation.rect?.join(',')
+  const rect = annotation.rect!
+  const rectKey = rect.join(',')
+  const [placement, setPlacement] = useState<{ from: string; rect: PdfRect } | null>(null)
+  const displayedRect = placement?.from === rectKey ? placement.rect : rect
+  const { left, top } = noteMarkerViewportPosition(viewport, displayedRect, NOTE_MARKER_SIZE)
 
   useEffect(() => {
-    if (!moving.current || !marker.current) return
-    marker.current.style.transform = ''
-    delete marker.current.dataset.moving
-    moving.current = false
-  }, [rectKey])
+    if (placement && placement.from !== rectKey) setPlacement(null)
+  }, [placement, rectKey])
 
   const preview = (event: React.PointerEvent<HTMLButtonElement>) => {
     const current = drag.current
@@ -76,8 +76,8 @@ function NoteMarker({ annotation, viewport, width, height, pageNumber, onOpen, o
       current.maxX - current.left)
     const dy = clamp((event.clientY - current.y) / current.scaleY, -current.top,
       current.maxY - current.top)
-    current.deltaX = dx * current.scaleX
-    current.deltaY = dy * current.scaleY
+    current.deltaX = dx
+    current.deltaY = dy
     event.currentTarget.style.transform = `translate(${dx}px, ${dy}px)`
     event.currentTarget.dataset.dragging = 'true'
   }
@@ -87,27 +87,31 @@ function NoteMarker({ annotation, viewport, width, height, pageNumber, onOpen, o
     event.currentTarget.style.transform = ''
     delete event.currentTarget.dataset.dragging
   }
-  const commit = async (button: HTMLButtonElement, delta: { x: number; y: number }) => {
+  const commit = async (button: HTMLButtonElement, dx: number, dy: number) => {
+    const target = clampPdfRectToBounds(movePdfNoteRectByMarker(viewport, displayedRect, dx, dy), cropBox)
     moving.current = true
     button.dataset.moving = 'true'
-    let saved = false
-    try { saved = !!await onMove?.(annotation.id, pageNumber, delta) }
-    catch { /* The Reader reports persistence errors. */ }
-    if (saved) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    setPlacement({ from: rectKey, rect: target })
+    // The Reader reports rejected writes and publishes the confirmed snapshot.
+    const confirmed = await onMove?.(annotation.id, target).catch(() => undefined)
     if (!button.isConnected) return
-    button.style.transform = ''
+    if (!confirmed || confirmed.join(',') === rectKey) button.style.transform = ''
+    // The reply and the Reader's snapshot can arrive in either order.
+    setPlacement(current => current && confirmed && confirmed.join(',') !== current.from
+      ? { from: current.from, rect: confirmed } : null)
     delete button.dataset.moving
     moving.current = false
   }
 
-  return <button ref={marker} type="button" className="dsh-pdf-note-marker" data-pdf-note-id={annotation.id}
-    style={{ left, top, width: NOTE_MARKER_SIZE, height: NOTE_MARKER_SIZE,
+  // Painting the target rect and removing the drag translation must happen in the same render.
+  return <button type="button" className="dsh-pdf-note-marker" data-pdf-note-id={annotation.id}
+    style={{ left, top, transform: placement ? 'none' : undefined, width: NOTE_MARKER_SIZE, height: NOTE_MARKER_SIZE,
       '--pdf-note-tint': colorToHex(annotation.color) } as React.CSSProperties}
     title={annotation.contents || label} aria-label={annotation.contents || label}
     data-editable={annotation.editable && !!onMove ? 'true' : 'false'}
     onPointerDown={event => {
       event.stopPropagation()
-      if (!annotation.editable || !onMove || moving.current || event.button !== 0 || event.isPrimary === false) return
+      if (!annotation.editable || !onMove || moving.current || placement || event.button !== 0 || event.isPrimary === false) return
       const travel = noteMarkerTravel(event.currentTarget, width, height)
       if (!travel) return
       suppressClick.current = false
@@ -121,11 +125,12 @@ function NoteMarker({ annotation, viewport, width, height, pageNumber, onOpen, o
       event.stopPropagation()
       const current = drag.current
       if (!current || current.pointerId !== event.pointerId) return
+      preview(event)
       drag.current = null
       delete event.currentTarget.dataset.dragging
       if (!current.moved) return
       suppressClick.current = true
-      void commit(event.currentTarget, { x: current.deltaX, y: current.deltaY })
+      void commit(event.currentTarget, current.deltaX, current.deltaY)
     }}
     onPointerCancel={event => { event.stopPropagation(); cancel(event) }}
     onLostPointerCapture={cancel}
@@ -135,7 +140,7 @@ function NoteMarker({ annotation, viewport, width, height, pageNumber, onOpen, o
       onOpen(annotation.id)
     }}
     onKeyDown={event => {
-      if (!annotation.editable || !onMove || moving.current) return
+      if (!annotation.editable || !onMove || moving.current || placement) return
       const distance = event.shiftKey ? 10 : 2
       const dx = event.key === 'ArrowLeft' ? -distance : event.key === 'ArrowRight' ? distance : 0
       const dy = event.key === 'ArrowUp' ? -distance : event.key === 'ArrowDown' ? distance : 0
@@ -144,9 +149,9 @@ function NoteMarker({ annotation, viewport, width, height, pageNumber, onOpen, o
       event.stopPropagation()
       const travel = noteMarkerTravel(event.currentTarget, width, height)
       if (!travel) return
-      const delta = { x: (clamp(left + dx, 0, travel.maxX) - left) * travel.scaleX,
-        y: (clamp(top + dy, 0, travel.maxY) - top) * travel.scaleY }
-      if (delta.x || delta.y) void commit(event.currentTarget, delta)
+      const stepX = clamp(left + dx, 0, travel.maxX) - left
+      const stepY = clamp(top + dy, 0, travel.maxY) - top
+      if (stepX || stepY) void commit(event.currentTarget, stepX, stepY)
     }}><ToolbarIcon name="note" /></button>
 }
 
@@ -228,7 +233,7 @@ export interface PageContextOverlaysProps {
   viewport?: PageViewport
   width: number
   height: number
-  pageNumber: number
+  geometry: PdfPageInfo
   mode: 'text' | 'region' | 'note'
   annotations: readonly PdfAnnotation[]
   selectedAnnotation?: string
@@ -241,16 +246,17 @@ export interface PageContextOverlaysProps {
   drag: { x: number; y: number; endX: number; endY: number } | null
   followLink(link: PdfLink): void
   onAnnotation(id: string, intent?: 'select' | 'comment' | 'note'): void
-  onMoveNoteMarker?(id: string, page: number, delta: { x: number; y: number }): Promise<boolean>
+  onMoveNoteMarker?(id: string, rect: PdfRect): Promise<PdfRect | undefined>
   onExplanationMark?(id: string, marker: HTMLElement): void
   t(key: string): string
 }
 
 /** Independent layers preserve the native tile, text and pointer surface underneath. */
 export function PageContextOverlays(props: PageContextOverlaysProps) {
-  const { near, textActive, viewport, width, height, pageNumber, mode, annotations, selectedAnnotation,
+  const { near, textActive, viewport, width, height, geometry, mode, annotations, selectedAnnotation,
     selection, explanationExcerpts, explanationDraft, ocrWords, ocrHost, keyboardLinks, drag,
     followLink, onAnnotation, onMoveNoteMarker, onExplanationMark, t } = props
+  const pageNumber = geometry.page
   const region = selection?.kind === 'region' ? selection.fragments.find(fragment => fragment.page === pageNumber) : undefined
   const selected = useMemo(() => annotations.find(annotation => annotation.id === selectedAnnotation),
     [annotations, selectedAnnotation])
@@ -306,7 +312,7 @@ export function PageContextOverlays(props: PageContextOverlaysProps) {
     </div>}
     {near && viewport && mode === 'text' && <div className="dsh-pdf-links">
       {noteMarkers.map(annotation => <NoteMarker key={annotation.id} annotation={annotation} viewport={viewport}
-        width={width} height={height} pageNumber={pageNumber} label={t('reader.note')}
+        width={width} height={height} cropBox={geometry.cropBox} label={t('reader.note')}
         onOpen={id => onAnnotation(id, 'note')} onMove={onMoveNoteMarker} />)}
       {commentMarkers.map(({ annotation, left, top }) => <button key={annotation.id} type="button"
         className={`dsh-pdf-comment-marker${selectedAnnotation === annotation.id ? ' is-selected' : ''}`}

@@ -26,11 +26,13 @@ function fixture() {
   } as unknown as ReaderOverlayModelOptions['annotations']
   const options: ReaderOverlayModelOptions = {
     explanation, annotations, viewport: null, mode: 'text', regionPurpose: null,
-    editable: true, readOnly: false, getExplanationAnchor: () => null, onEditExplanationQuestion: id => { calls.push(`edit-explanation:${id}`) },
+    editable: true, busy: false, readOnly: false, getExplanationAnchor: () => null, onEditExplanationQuestion: id => { calls.push(`edit-explanation:${id}`) },
     getCommentAnchor: () => null, getCommentPosition: () => null, getNoteAnchor: () => null,
-    moveCommentCard: (_delta, position) => { calls.push(`move-comment:${position.left},${position.top}`); return true },
+    prepareCommentMove: (_delta, position) => ({ target: [position.left, position.top], save: async () => {
+      calls.push(`move-comment:${position.left},${position.top}`); return [position.left, position.top]
+    } }),
     applyComment: () => calls.push('apply-comment'),
-    moveNote: delta => { calls.push(`move-note:${delta.x},${delta.y}`); return true },
+    prepareNoteMove: delta => ({ target: [delta.x, delta.y], save: async () => [delta.x, delta.y] }),
     closeComment: () => calls.push('close-comment'), applyNote: () => calls.push('apply-note'), t: key => key,
   }
   return { options, calls }
@@ -90,7 +92,7 @@ test('a saved markup comment card exposes its persisted move callback', async ()
     getCommentPosition: () => ({ left: 120, top: 240 } as DOMRect),
   })
   assert.deepEqual([model.comment?.getPosition?.()?.left, model.comment?.getPosition?.()?.top], [120, 240])
-  assert.equal(await model.comment?.onMove?.({ x: 8, y: 9 }, { left: 128, top: 249 }), true)
+  assert.deepEqual(await model.comment?.prepareMove?.({ x: 8, y: 9 }, { left: 128, top: 249 })?.save(), [128, 249])
   assert.deepEqual(calls, ['move-comment:128,249'])
 })
 
@@ -108,7 +110,6 @@ test('a standalone note gets a distinct card with no comment-thread editor', () 
   assert.equal(model.note?.noteColor, '#ffd900')
   model.note?.editor.onColorChange('#ff99aa')
   assert.deepEqual(calls, ['note-color:#ff99aa'])
-  assert.ok(model.note?.onMove)
-  model.note?.onMove({ x: 12, y: -4 })
+  assert.ok(model.note?.prepareMove)
   assert.deepEqual(options.annotations.deleteNote instanceof Function, true)
 })

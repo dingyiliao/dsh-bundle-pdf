@@ -4,6 +4,15 @@ import { readingViewportBounds } from '../rendering/pdf-viewport-geometry.js'
 import { MIN_NOTE_CARD_HEIGHT, MIN_NOTE_CARD_WIDTH, readNoteCardSize, saveNoteCardSize,
   type NoteCardSize } from '../model/note-card-size.js'
 
+export interface CardMove {
+  target: readonly number[]
+  getAnchor?(): DOMRect | null
+  getPosition?(): DOMRect | null
+  save(): Promise<readonly number[] | undefined>
+}
+
+type PendingCardMove = { from?: string; target: string; saved?: boolean }
+
 export interface AnnotationCommentCardProps {
   /** Full PDF scrollport; its measured padding reserves space for the floating rails. */
   viewport: HTMLElement | null
@@ -20,8 +29,9 @@ export interface AnnotationCommentCardProps {
   noteColor?: string
   sizeKey?: string
   resizeLabel?: string
-  /** Persist a note anchor or comment-card placement after a drag. */
-  onMove?(delta: { x: number; y: number }, position: { left: number; top: number }): boolean | Promise<boolean>
+  /** PDF coordinates already presented by the working copy. */
+  placement?: readonly number[]
+  prepareMove?(delta: { x: number; y: number }, position: { left: number; top: number }): CardMove | undefined
   /** Fired once when a previously hidden card becomes visible. */
   onVisible?(): void
 }
@@ -37,14 +47,14 @@ function clamp(value: number, minimum: number, maximum: number): number {
 
 /** Keep one comment attached to its PDF mark without making the page wider. */
 export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label, children, connectorColor,
-  connector: connectorEnabled = true, cardKind = 'comment', noteColor, sizeKey, resizeLabel, onMove, onVisible }: AnnotationCommentCardProps) {
+  connector: connectorEnabled = true, cardKind = 'comment', noteColor, sizeKey, resizeLabel, placement, prepareMove, onVisible }: AnnotationCommentCardProps) {
   const cardRef = useRef<HTMLDivElement>(null)
   const connectorRef = useRef<SVGSVGElement>(null)
   const pathRef = useRef<SVGPathElement>(null)
   const refreshRef = useRef<(() => void) | null>(null)
   const scheduleRef = useRef<(() => void) | null>(null)
   const dragOffsetRef = useRef({ x: 0, y: 0 })
-  const dragRef = useRef<{ pointerId: number; x: number; y: number; left: number; top: number; offsetX: number; offsetY: number } | null>(null)
+  const dragRef = useRef<{ pointerId: number; x: number; y: number; lastX: number; lastY: number; left: number; top: number; offsetX: number; offsetY: number } | null>(null)
   const sizeRef = useRef<NoteCardSize | null>(null)
   const resizeRef = useRef<{ pointerId: number; x: number; y: number; width: number; height: number } | null>(null)
   const anchorRef = useRef(getAnchor)
@@ -53,15 +63,23 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
   positionRef.current = getPosition
   const onVisibleRef = useRef(onVisible)
   onVisibleRef.current = onVisible
-  const onMoveRef = useRef(onMove)
-  onMoveRef.current = onMove
-  const movingRef = useRef(false)
+  const preview = useRef<CardMove>()
+  const pending = useRef<PendingCardMove>()
+  const placementKey = placement?.join(',')
+  const presented = useRef(placementKey)
   const markerId = `dsh-pdf-comment-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const readerRoot = viewport?.closest<HTMLElement>('.dsh-pdf-reader') ?? null
 
+  useLayoutEffect(() => {
+    presented.current = placementKey
+  }, [placementKey])
+
   // A reused floating-card instance must not carry a note drag into a mark's
   // comment placement (or vice versa). They have different anchors and owners.
-  useLayoutEffect(() => { dragOffsetRef.current = { x: 0, y: 0 } }, [cardKind])
+  useLayoutEffect(() => {
+    dragOffsetRef.current = { x: 0, y: 0 }
+    preview.current = pending.current = undefined
+  }, [cardKind])
   useLayoutEffect(() => { sizeRef.current = readNoteCardSize(sizeKey); refreshRef.current?.() }, [sizeKey])
 
   useLayoutEffect(() => {
@@ -88,7 +106,17 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
     }
     const update = () => {
       frame = 0
-      const anchor = anchorRef.current()
+      const saving = pending.current
+      // The snapshot and the reply can arrive in either order. Stop projecting
+      // the preview as soon as the working copy presents the actual placement.
+      if (saving && (!preview.current || saving.saved === false || presented.current !== saving.from || presented.current === saving.target)) {
+        preview.current = undefined
+        if (saving.saved !== undefined) {
+          pending.current = undefined
+          delete card.dataset.moving
+        }
+      }
+      const anchor = (preview.current?.getAnchor ?? anchorRef.current)()
       const bounds = readingViewportBounds(viewport)
       const rootBounds = readerRoot.getBoundingClientRect()
       if (!anchor) {
@@ -97,7 +125,7 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
         if (card.dataset.visible === 'true' && missingAnchorTimer === null) {
           missingAnchorTimer = setTimeout(() => {
             missingAnchorTimer = null
-            if (!anchorRef.current()) hide()
+            if (!(preview.current?.getAnchor ?? anchorRef.current)()) hide()
             else schedule()
           }, 120)
         }
@@ -145,7 +173,7 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
         : side === 'above' ? clamp(anchor.top - GAP - height, topEdge, bottomEdge - height)
           : clamp(anchor.top - 4, topEdge, bottomEdge - height)
 
-      const savedPosition = positionRef.current?.()
+      const savedPosition = (preview.current?.getPosition ?? positionRef.current)?.()
       if (savedPosition && Number.isFinite(savedPosition.left) && Number.isFinite(savedPosition.top)) {
         left = clamp(savedPosition.left, leftEdge, rightEdge - width)
         top = clamp(savedPosition.top, topEdge, bottomEdge - height)
@@ -271,9 +299,42 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
   }, [viewport, readerRoot, connectorEnabled, cardKind])
   useLayoutEffect(() => { refreshRef.current?.() })
 
+  const movePreview = (origin: { left: number; top: number; offsetX: number; offsetY: number }, delta: { x: number; y: number }) => {
+    if (!prepareMove || !viewport || !readerRoot || !cardRef.current) {
+      dragOffsetRef.current = { x: origin.offsetX + delta.x, y: origin.offsetY + delta.y }
+      return
+    }
+    const bounds = readingViewportBounds(viewport)
+    const anchor = cardKind === 'note' ? anchorRef.current() : null
+    if (anchor) delta = {
+      x: clamp(delta.x, Math.min(0, bounds.left - anchor.left), Math.max(0, bounds.right - anchor.right)),
+      y: clamp(delta.y, Math.min(0, bounds.top - anchor.top), Math.max(0, bounds.bottom - anchor.bottom)),
+    }
+    const root = readerRoot.getBoundingClientRect()
+    const card = cardRef.current
+    preview.current = prepareMove(delta, {
+      left: clamp(origin.left + delta.x, Math.max(root.left, bounds.left) + EDGE, Math.min(root.right, bounds.right) - EDGE - card.offsetWidth),
+      top: clamp(origin.top + delta.y, Math.max(root.top, bounds.top) + EDGE, Math.min(root.bottom, bounds.bottom) - EDGE - card.offsetHeight),
+    })
+  }
+  const savePreview = async () => {
+    const move = preview.current
+    const card = cardRef.current
+    if (!move || !card) return
+    const saving: PendingCardMove = { from: presented.current, target: move.target.join(',') }
+    pending.current = saving
+    card.dataset.moving = 'true'
+    try {
+      const actual = await move.save()
+      saving.saved = !!actual
+      if (actual) saving.target = actual.join(',')
+    } catch { saving.saved = false }
+    if (pending.current === saving) refreshRef.current?.()
+  }
+
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     event.stopPropagation()
-    if (movingRef.current || event.button !== 0 || event.isPrimary === false || !(event.target instanceof Element)) return
+    if (pending.current || event.button !== 0 || event.isPrimary === false || !(event.target instanceof Element)) return
     if (cardKind === 'note' && event.target.closest('[data-note-card-resize-handle]')) {
       event.preventDefault()
       const bounds = event.currentTarget.getBoundingClientRect()
@@ -287,7 +348,8 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
     if (!handle || event.target.closest('button:not([data-comment-card-drag-handle])')) return
     event.preventDefault()
     const bounds = event.currentTarget.getBoundingClientRect()
-    dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: bounds.left, top: bounds.top,
+    dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY,
+      left: bounds.left, top: bounds.top,
       offsetX: dragOffsetRef.current.x, offsetY: dragOffsetRef.current.y }
     event.currentTarget.dataset.dragging = 'true'
     try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* Pointer capture may be unavailable in embedded test hosts. */ }
@@ -307,7 +369,9 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
     }
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    dragOffsetRef.current = { x: drag.offsetX + event.clientX - drag.x, y: drag.offsetY + event.clientY - drag.y }
+    drag.lastX = event.clientX
+    drag.lastY = event.clientY
+    movePreview(drag, { x: event.clientX - drag.x, y: event.clientY - drag.y })
     scheduleRef.current?.()
   }
   const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -321,25 +385,16 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
     if (drag?.pointerId !== event.pointerId) return
     dragRef.current = null
     delete event.currentTarget.dataset.dragging
-    const move = onMoveRef.current
-    if (!move) return
-    const delta = { x: dragOffsetRef.current.x - drag.offsetX, y: dragOffsetRef.current.y - drag.offsetY }
-    if (Math.abs(delta.x) < 0.5 && Math.abs(delta.y) < 0.5) return
-    const card = event.currentTarget
-    movingRef.current = true
-    card.dataset.moving = 'true'
-    void (async () => {
-      let committed = false
-      try { committed = await move(delta, { left: drag.left + delta.x, top: drag.top + delta.y }) }
-      catch { /* The owner reports persistence failures. */ }
-      // Let the updated PDF rect become the new anchor before removing the
-      // temporary drag offset; this keeps the card visually attached in flight.
-      if (committed) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      dragOffsetRef.current = { x: drag.offsetX, y: drag.offsetY }
-      movingRef.current = false
-      if (card.isConnected) delete card.dataset.moving
-      scheduleRef.current?.()
-    })()
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 0.5 && event.type === 'pointerup') {
+      preview.current = undefined
+      refreshRef.current?.()
+      return
+    }
+    if (event.type === 'pointerup' && (event.clientX !== drag.lastX || event.clientY !== drag.lastY)) {
+      movePreview(drag, { x: event.clientX - drag.x, y: event.clientY - drag.y })
+    }
+    refreshRef.current?.()
+    void savePreview()
   }
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (cardKind === 'note' && event.target instanceof Element && event.target.closest('[data-note-card-resize-handle]')) {
@@ -369,30 +424,13 @@ export function AnnotationCommentCard({ viewport, getAnchor, getPosition, label,
     if (!delta) return
     event.preventDefault()
     event.stopPropagation()
-    if (movingRef.current) return
-    const base = { ...dragOffsetRef.current }
+    if (pending.current) return
     const bounds = cardRef.current?.getBoundingClientRect()
     if (!bounds) return
-    dragOffsetRef.current = { x: base.x + delta[0]!, y: base.y + delta[1]! }
+    movePreview({ left: bounds.left, top: bounds.top, offsetX: dragOffsetRef.current.x, offsetY: dragOffsetRef.current.y },
+      { x: delta[0]!, y: delta[1]! })
     refreshRef.current?.()
-    const move = onMoveRef.current
-    if (move) {
-      const card = cardRef.current
-      if (!card) return
-      movingRef.current = true
-      card.dataset.moving = 'true'
-      void (async () => {
-        let committed = false
-        try { committed = await move({ x: delta[0]!, y: delta[1]! },
-          { left: bounds.left + delta[0]!, top: bounds.top + delta[1]! }) }
-        catch { /* The owner reports persistence failures. */ }
-        if (committed) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-        dragOffsetRef.current = base
-        movingRef.current = false
-        if (card.isConnected) delete card.dataset.moving
-        scheduleRef.current?.()
-      })()
-    }
+    void savePreview()
   }
 
   if (!readerRoot) return null

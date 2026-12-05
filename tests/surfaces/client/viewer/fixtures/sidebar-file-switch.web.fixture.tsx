@@ -7,6 +7,8 @@ import { readerStyles } from '../../../../../src/surfaces/client/reader-styles.j
 import { readerLocales } from '../../../../../src/surfaces/client/viewer/locales.js'
 import { defaultSettings, type PdfClientApi, type WorkspaceSnapshot } from '../../../../../src/shared/contracts.js'
 import type { NativeTileRequest } from '../../../../../src/shared/native.js'
+import type { PdfWorkingCopyOperation } from '../../../../../src/shared/pdf-types.js'
+import { projectedReaderOutline } from '../../../../../src/layers/document/outlines/index.js'
 
 const style = document.createElement('style')
 style.textContent = readerStyles
@@ -18,15 +20,30 @@ function documentProps(name: string) {
   const params = new URLSearchParams(location.search)
   const wordLayout = params.get('wordLayout')
   const geometry = params.has('geometry')
-  const snapshot: WorkspaceSnapshot = {
+  let snapshot: WorkspaceSnapshot = {
     id: name, path: '/' + name, sourceVersion: name, contentVersion: name, revision: 1,
     dirty: false, canUndo: false, canRedo: false, conflict: false,
     reader: { bytesHash: name, generation: 1, protocolVersion: 1, ...(geometry ? { selectionGeometry: true } : {}) },
     document: { pageCount: 1, pages: [{ page: 1, cropBox: [0, 0, 400, 600], rotation: 0, userUnit: 1 }],
       outline: [], annotations: [], signed: false, encrypted: false, readOnly: false },
   }
+  if (params.has('annotations')) {
+    snapshot.document.annotations = [
+      { id: 'note', page: 1, subtype: 'Text', rect: [120, 360, 142, 382], contents: 'Existing note',
+        flags: 4, supported: true, editable: true },
+      { id: 'mark', page: 1, subtype: 'Highlight', rect: [60, 410, 140, 423], contents: 'Existing comment',
+        flags: 4, supported: true, editable: true },
+    ]
+    snapshot.document.outline = ['A', 'B'].map(id => ({ id, title: id, page: 1, children: [] }))
+  }
   const api = {
     open: async () => snapshot, subscribe: () => noop, positions: { get: async () => null, set: async () => {} },
+    async change(_session: string, _id: string, revision: number, operations: PdfWorkingCopyOperation[]) {
+      const response = await fetch('/fixture/change', { method: 'POST', body: JSON.stringify({ document: snapshot.document, operations }) })
+      if (!response.ok) throw new Error('Fixture edit refused')
+      snapshot = { ...snapshot, document: await response.json(), revision: revision + 1, canUndo: true, dirty: true }
+      return snapshot
+    },
     native: {
       ...(geometry && { selectionGeometry: createPdfApi({ rpc: { async call(path, method, payload, signal) {
         const response = await fetch('/fixture/rpc', { method: 'POST', body: JSON.stringify({ path, method, payload }), signal })
@@ -34,6 +51,7 @@ function documentProps(name: string) {
       } } }, tab.signal).native.selectionGeometry }),
       async tile(_session: string, _id: string, _reader: unknown, tile: NativeTileRequest) {
         const canvas = new OffscreenCanvas(tile.width, tile.height)
+        canvas.getContext('2d')!.clearRect(0, 0, tile.width, tile.height)
         return { bytes: new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer()),
           width: tile.width, height: tile.height, mime: 'image/png' }
       },
@@ -64,7 +82,7 @@ function documentProps(name: string) {
       // The PDF link covers “document” while the text layer receives the pointer.
       links: async () => wordLayout ? [{ id: 'doc-link', subtype: 'Link', rect: [75, 396, 147, 414],
         url: 'http://localhost/linked-document' }] : [],
-      outline: async () => [],
+      outline: async () => projectedReaderOutline(snapshot.document, [], []) ?? [],
     },
   } as unknown as PdfClientApi
   return { tab, props: {

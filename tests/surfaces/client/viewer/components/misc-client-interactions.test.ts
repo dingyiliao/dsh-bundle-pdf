@@ -290,7 +290,8 @@ test('page comment card stays attached above its mark and tolerates transient mi
       let committedMove: { x: number; y: number } | undefined
       const noteProps = { ...props, connector: false, cardKind: 'note' as const,
         sizeKey: 'document:note-1', resizeLabel: 'Resize note',
-        onMove: (delta: { x: number; y: number }) => { committedMove = delta; return true } }
+        prepareMove: (delta: { x: number; y: number }) => ({ target: [], save: async () => { committedMove = delta; return [] } }),
+        placement: [] }
       await render(React.createElement(AnnotationCommentCard, noteProps))
       assert.equal(card.dataset.cardKind, 'note')
       assert.equal(reader.querySelector('svg.dsh-pdf-comment-connector'), null,
@@ -323,7 +324,7 @@ test('page comment card stays attached above its mark and tolerates transient mi
       })
       assert.deepEqual(committedMove, { x: 10, y: 0 }, 'keyboard movement persists the note position')
       await render(React.createElement(AnnotationCommentCard, { ...noteProps,
-        onMove: async () => { throw new Error('storage unavailable') },
+        prepareMove: () => ({ target: [1, 1], save: async () => { throw new Error('storage unavailable') } }),
       }))
       await act(async () => {
         noteMoveHandle.dispatchEvent(new dom.KeyboardEvent('keydown', {
