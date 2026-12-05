@@ -3,7 +3,8 @@ import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import {
   TranslationError, interpretationSchema, type TranslationEngine, type TranslationEngineRequest, type TranslationOutput,
 } from '../sdk/index.js'
-import { consumeDshTextStream, waitForAbort, type DshStreamChunk, type SessionModelRoute } from '../../spi/routing/index.js'
+import { configuredModelRoute, consumeDshTextStream, modelRouteConfigurationFields, waitForAbort,
+  type DshStreamChunk, type SessionModelRoute } from '../../spi/routing/index.js'
 
 /** Structural view of the public DSH LlmRuntime; no runtime adapter dependency. */
 export interface DshTranslationLlm {
@@ -22,8 +23,8 @@ export type DshTranslationChunk = DshStreamChunk
 
 export interface DshModelTranslationOptions {
   llm: DshTranslationLlm | undefined
-  /** Resolve the authenticated session's selected route, without reading its messages. */
-  resolveContext(sessionId: string, signal?: AbortSignal): SessionModelRoute | Promise<SessionModelRoute>
+  /** Authenticate the session, then use the configured route or resolve the conversation's current choice. */
+  resolveContext(sessionId: string, signal?: AbortSignal, configured?: SessionModelRoute): SessionModelRoute | Promise<SessionModelRoute>
   maxOutputTokens: number
 }
 
@@ -108,13 +109,14 @@ export function createDshModelTranslationEngine(options: DshModelTranslationOpti
     throw new RangeError('Translation maxOutputTokens must be a positive integer.')
   }
   return {
-    descriptor: { id: 'dsh-model', name: 'DSH Model', version: '1', execution: 'remote' },
+    descriptor: { id: 'dsh-model', name: 'DSH Model', version: '1', execution: 'remote',
+      configurationFields: modelRouteConfigurationFields() },
     availability: () => options.llm
       ? { status: 'available' }
       : { status: 'unavailable', reason: 'The DSH model service is unavailable.' },
-    async translate(request) {
+    async translate(request, configuration) {
       if (!options.llm) throw new TranslationError('engine-unavailable', 'The DSH model service is unavailable.')
-      if (!request.context?.sessionId) throw new TranslationError('not-configured', 'Translation requires a session model route.')
+      if (!request.context?.sessionId) throw new TranslationError('not-configured', 'Translation requires a PDF session.')
       request.signal.throwIfAborted()
       const controller = new AbortController()
       const cancel = () => controller.abort(request.signal.reason instanceof TranslationError
@@ -123,7 +125,12 @@ export function createDshModelTranslationEngine(options: DshModelTranslationOpti
       if (request.signal.aborted) cancel()
       const timer = setTimeout(() => controller.abort(new TranslationError('timeout', 'Translation exceeded its time limit.')), request.timeoutMs)
       try {
-        const route = await waitForAbort(Promise.resolve(options.resolveContext(request.context.sessionId, controller.signal)), controller.signal)
+        const configured = configuredModelRoute(configuration)
+        if (configured && (!configured.provider || !configured.model)) {
+          throw new TranslationError('not-configured', 'Configure both Provider and Model, or leave both blank to use the current session model.')
+        }
+        const route = await waitForAbort(Promise.resolve(
+          options.resolveContext(request.context.sessionId, controller.signal, configured)), controller.signal)
         controller.signal.throwIfAborted()
         if (!route.provider?.trim() || !route.model?.trim()) {
           throw new TranslationError('not-configured', 'Choose a model for this session before translating.')
@@ -180,6 +187,10 @@ async function consumeTranslation(
       throw new TranslationError('authentication-failed', 'The configured model credentials are unavailable or invalid.')
     }
     if (code === 'NO_ADAPTER') throw new TranslationError('engine-unavailable', 'The selected model provider is unavailable.')
+    if (code === 'UNKNOWN_MODEL') throw new TranslationError('engine-unavailable', 'The selected translation model is unavailable.')
+    if (code === 'UNSUPPORTED_REASONING_EFFORT') {
+      throw new TranslationError('not-configured', 'The selected translation model does not support the requested reasoning effort.')
+    }
     if (code === 'RATE_LIMIT' || code === 'QUOTA' || code === 'ACCOUNT_QUOTA' || code === 'CONTEXT_WINDOW_EXCEEDED') {
       throw new TranslationError('limit-exceeded', 'The selected model reached a request or usage limit.')
     }

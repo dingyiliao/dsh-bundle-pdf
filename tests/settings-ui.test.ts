@@ -81,7 +81,8 @@ test('PDF Settings keeps ready writable controls editable without a mode field',
     translationEngines: [{ id: 'dsh-model', label: 'DSH model' }],
   }))
   const controls = [...html.matchAll(/<(?:select|input)\b[^>]*>/g)].map(match => match[0])
-  assert.equal(controls.length, 6)
+  assert.equal(controls.length, 7)
+  assert.match(html, /id="[^"]*-translation-source"/)
   for (const control of controls) assert.doesNotMatch(control, /\bdisabled(?:\s|=|>)/)
 })
 

@@ -41,7 +41,7 @@ Click a screenshot to open it at full resolution.
   [![Scanned textbook with the generated chapter and section bookmarks in the sidebar](docs/screenshots/scanned-pdf-bookmarks.png)](docs/screenshots/scanned-pdf-bookmarks.png)
 
 - **Translate scanned text**\
-  Can't select text on a scanned page? Draw a box around the passage. The reader recognizes the text first, then shows the translation in the sidebar. You can also ask the model to translate directly in chat, and it will use the appropriate tools.
+  Can't select text on a scanned page? Draw a box around the passage. The reader recognizes the text first, then shows the translation in the sidebar. The built-in translation engine follows the conversation model by default. To use a dedicated model, choose **Specify model** under **Translation model source** in PDF settings. You can also ask the model to translate directly in chat, and it will use the appropriate tools.
 
   [![Scanned textbook beside the recognized Chinese text and English translation](docs/screenshots/scanned-pdf-translation.png)](docs/screenshots/scanned-pdf-translation.png)
 

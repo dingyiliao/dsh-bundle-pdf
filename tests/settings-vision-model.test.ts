@@ -5,7 +5,7 @@ import React, { act } from 'react'
 import { Settings, settingsLocales, type ConfigForm, type ConfigFormSnapshot, type SettingsProps } from '../src/surfaces/client/settings/Settings.tsx'
 import { defaultSettings, type PdfSettings } from '../src/shared/contracts.ts'
 import { createModelOptionsStore, type ModelOptionsSnapshot, type ModelOptionsStore } from '../src/surfaces/client/adapters/remote/model-options.ts'
-import type { EngineCatalogSnapshot } from '../src/engines/spi/index.ts'
+import { modelRouteConfigurationFields, type EngineCatalogSnapshot } from '../src/engines/spi/index.ts'
 
 const catalog: NonNullable<ModelOptionsSnapshot['catalog']> = { groups: [
   { id: 'provider/a', name: 'Provider A', models: [
@@ -15,10 +15,9 @@ const catalog: NonNullable<ModelOptionsSnapshot['catalog']> = { groups: [
   { id: 'provider/b', name: 'Provider B', models: [{ id: 'vision/one', name: 'Other Visual One' }] },
 ], failures: [] }
 const engines: EngineCatalogSnapshot = { revision: 'engines', engines: {
-  image: [{ id: 'dsh-vision', name: 'DSH visual model', version: '2', execution: 'remote', configurationFields: [
-    { key: 'provider', label: 'Provider', type: 'string' }, { key: 'model', label: 'Model', type: 'string' },
-    { key: 'reasoningEffort', label: 'Reasoning effort', type: 'string' },
-  ] }], ocr: [], translation: [], embedding: [],
+  image: [{ id: 'dsh-vision', name: 'DSH visual model', version: '2', execution: 'remote', configurationFields: modelRouteConfigurationFields() }],
+  translation: [{ id: 'dsh-model', name: 'DSH translator', version: '1', execution: 'remote', configurationFields: modelRouteConfigurationFields() }],
+  ocr: [], embedding: [],
 } }
 
 async function withSettings(run: (harness: {
@@ -29,6 +28,7 @@ async function withSettings(run: (harness: {
   fillHistory(value: string): Promise<void>
   state(): ConfigFormSnapshot
   mutations: unknown[][]
+  holdNextWrite(): () => void
   modelRequests(): number
   publishModels(snapshot: ModelOptionsSnapshot): Promise<void>
   publishSettings(settings: PdfSettings): Promise<void>
@@ -41,11 +41,14 @@ async function withSettings(run: (harness: {
   let snapshot: ConfigFormSnapshot = { status: 'ready', value: initial, writable: true, revision: 1, base: {}, user: {} }
   let modelSnapshot = models, modelRequests = 0
   const mutations: unknown[][] = []
+  let nextWrite: Promise<void> | undefined
   const form: ConfigForm = {
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     async mutate(operations) {
       mutations.push([...operations])
+      const wait = nextWrite; nextWrite = undefined
+      if (wait) await wait
       const next = { ...snapshot.value } as Record<string, unknown>
       for (const operation of operations) {
         const key = String(operation.path[0])
@@ -76,7 +79,13 @@ async function withSettings(run: (harness: {
   }
   try {
     await render()
-    await run({ container, select, render, mutations, state: () => snapshot, modelRequests: () => modelRequests,
+    await run({ container, select, render, mutations,
+      state: () => snapshot, modelRequests: () => modelRequests,
+      holdNextWrite() {
+        let release!: () => void
+        nextWrite = new Promise(done => { release = done })
+        return release
+      },
       async choose(suffix, value) {
         await act(async () => { const control = select(suffix); control.value = value
           control.dispatchEvent(new dom.Event('change', { bubbles: true })) })
@@ -228,7 +237,7 @@ test('leaving specified-model UI cancels its real directory request and drops la
         assert.equal(requestSignal.aborted, false)
         if (destination === 'follow') await h.choose('vision-source', 'follow')
         else await h.choose('imageEngine', 'third-party')
-        assert.equal(requestSignal.aborted, true, 'both parent validation and child selector subscriptions release the request')
+        assert.equal(requestSignal.aborted, true, 'leaving the picker releases its directory request')
         resolve({ ok: true, value: catalog })
         await act(async () => { await Promise.resolve(); await Promise.resolve() })
         assert.equal(store.getSnapshot().catalog, undefined, 'a late reply cannot populate the retired UI generation')
@@ -253,4 +262,92 @@ test('whitespace-only legacy model fields render as follow and padded saved IDs 
       provider: 'provider/a', model: 'vision/one', reasoningEffort: 'high',
     })
   }, { ...defaultSettings, engineConfigurations: { image: { 'dsh-vision': { provider: ' provider/a ', model: ' vision/one ', reasoningEffort: ' low ' } } } })
+})
+
+
+test('translation saves a text model and effort independently of the visual model and other writers', async () => {
+  const textCatalog = { groups: [{ id: 'text-provider', name: 'Text provider', models: [
+    { id: 'text-only', name: 'Text only', reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+  ] }], failures: [] }
+  let requests = 0
+  const textStore = createModelOptionsStore({ rpc: { async call(_path, _method, payload) {
+    assert.deepEqual(payload, { purpose: 'translation' }); requests++
+    return { ok: true, value: textCatalog }
+  } } }, new AbortController().signal, 'translation')
+  try {
+    await withSettings(async h => {
+      await h.render({ translationModelOptions: textStore })
+      assert.equal(h.select('translation-source').value, 'follow')
+      assert.equal(requests, 0)
+      await h.choose('translation-source', 'specified')
+      assert.equal(requests, 1)
+      assert.equal(h.modelRequests(), 0)
+      assert.equal(h.mutations.length, 0)
+      assert.match(h.select('translation-model').textContent!, /Text only/)
+      assert.doesNotMatch(h.select('translation-model').textContent!, /Visual One/)
+      assert.equal(h.container.querySelector('input[id$="-translation-provider"]'), null)
+
+      const image = { 'dsh-vision': { provider: 'provider/a', model: 'vision/two' } }
+      await h.publishSettings({ ...defaultSettings, engineConfigurations: { image } })
+      assert.equal(h.select('translation-source').value, 'specified')
+      assert.equal(h.select('vision-model').value, pair('provider/a', 'vision/two'))
+      await h.choose('translation-model', pair('text-provider', 'text-only'))
+      assert.equal(h.select('translation-effort').value, '')
+      await h.choose('translation-effort', 'high')
+      assert.deepEqual(h.state().value!.engineConfigurations, { image,
+        translation: { 'dsh-model': { provider: 'text-provider', model: 'text-only', reasoningEffort: 'high' } } })
+      await h.choose('translation-effort', '')
+      assert.equal(h.state().value!.engineConfigurations?.translation?.['dsh-model']?.reasoningEffort, undefined)
+      await h.choose('translation-source', 'follow')
+      assert.deepEqual(h.state().value!.engineConfigurations, { image })
+      assert.equal(h.select('vision-source').value, 'specified')
+    })
+  } finally { textStore.dispose() }
+})
+
+test('returning to follow during a pending model write preserves both the cancellation and a visual edit', async () => {
+  const ready: ModelOptionsSnapshot = { status: 'ready', catalog }
+  const options: ModelOptionsStore = { getSnapshot: () => ready, subscribe: () => () => {}, async load() {}, async refresh() {} }
+  await withSettings(async h => {
+    await h.render({ translationModelOptions: options })
+    await h.choose('translation-source', 'specified')
+    const release = h.holdNextWrite()
+    await h.choose('translation-model', pair('provider/a', 'vision/one'))
+    await h.choose('translation-source', 'follow')
+    await h.choose('vision-source', 'specified')
+    await h.choose('vision-model', pair('provider/a', 'vision/two'))
+    await act(async () => { release() })
+    assert.equal(h.select('translation-source').value, 'follow')
+    assert.equal(h.select('vision-source').value, 'specified')
+    assert.deepEqual(h.state().value!.engineConfigurations, { image: { 'dsh-vision': { provider: 'provider/a', model: 'vision/two' } } })
+  })
+})
+
+test('a failed or cancelled text model request leaves the visual picker usable', async () => {
+  let attempts = 0, pending: AbortSignal | undefined
+  let finish!: (value: unknown) => void
+  const textStore = createModelOptionsStore({ rpc: { async call(_path, _method, _payload, signal) {
+    if (++attempts === 1) return { ok: false, error: { message: 'Offline' } }
+    pending = signal
+    return new Promise(resolve => { finish = resolve })
+  } } }, new AbortController().signal, 'translation')
+  try {
+    await withSettings(async h => {
+      await h.render({ translationModelOptions: textStore })
+      await h.choose('translation-source', 'specified')
+      assert.match(h.container.textContent ?? '', /Text models could not be loaded/)
+      await h.click('Refresh models')
+      assert.ok(pending && !pending.aborted)
+      await h.choose('vision-source', 'specified')
+      await h.choose('vision-model', pair('provider/a', 'vision/two'))
+      assert.equal(h.select('translation-source').value, 'specified')
+      assert.deepEqual(h.state().value!.engineConfigurations, { image: { 'dsh-vision': { provider: 'provider/a', model: 'vision/two' } } })
+      await h.choose('translation-source', 'follow')
+      assert.ok(pending.aborted)
+      finish({ ok: true, value: catalog })
+      await act(async () => { await Promise.resolve() })
+      assert.equal(textStore.getSnapshot().catalog, undefined)
+      assert.equal(h.select('vision-model').value, pair('provider/a', 'vision/two'))
+    })
+  } finally { textStore.dispose() }
 })

@@ -33,6 +33,22 @@ test('model options are lazy and share concurrent reads without selecting any co
   } finally { stop(); store.dispose(); lifetime.abort() }
 })
 
+test('opening translation choices leaves the visual model catalog idle', async () => {
+  const lifetime = new AbortController(), calls: unknown[] = []
+  const connection = { rpc: { async call(_path: string, _method: string, payload: unknown) {
+    calls.push(payload)
+    return { ok: true, value: catalog }
+  } } }
+  const image = createModelOptionsStore(connection, lifetime.signal)
+  const translation = createModelOptionsStore(connection, lifetime.signal, 'translation')
+  try {
+    await translation.load()
+    assert.deepEqual(calls, [{ purpose: 'translation' }])
+    assert.equal(translation.getSnapshot().status, 'ready')
+    assert.equal(image.getSnapshot().status, 'idle')
+  } finally { image.dispose(); translation.dispose(); lifetime.abort() }
+})
+
 test('refresh retains selected-model data during errors, then publishes replacement provider groups', async () => {
   const lifetime = new AbortController()
   let response: unknown = { ok: true, value: catalog }

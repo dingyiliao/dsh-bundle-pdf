@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { engineProbe } from '../../../engines/spi/index.js'
-import { modelOptionsRequestSchema, visionModelCatalogSchema,
-  type VisionModelCatalog, type VisionModelOption } from '../../../contracts/model-options.js'
+import { modelOptionsRequestSchema, modelOptionsCatalogSchema,
+  type ModelOptionsCatalog, type ModelOption } from '../../../contracts/model-options.js'
 
 const identifier = z.string().min(1).max(512)
 const name = z.string().min(1).max(512)
@@ -19,7 +19,7 @@ const catalogSchema = z.object({
   })).max(64).refine(groups => new Set(groups.map(group => group.id)).size === groups.length),
   failures: z.array(z.object({ id: identifier, name, message: z.string().min(1).max(2048) })).max(64),
 }).refine(value => value.groups.reduce((total, group) => total + group.models.length, 0) <= 1024)
-const modalitiesSchema = z.object({ inputModalities: z.array(z.string().min(1).max(64)).min(1).max(16) })
+const modalitiesSchema = z.object({ inputModalities: z.array(z.string().min(1).max(64)).min(1).max(16).optional() })
 const failure = (code: string, message: string) => Object.assign(new Error(message), { code })
 
 export interface PdfModelOptionsController { modelCatalog?(): Promise<unknown> }
@@ -31,13 +31,14 @@ export interface PdfModelOptionsLlm {
 export function createPdfModelOptions(controller: PdfModelOptionsController,
   llm: () => PdfModelOptionsLlm | undefined, lifetime: AbortSignal) {
   const tasks = new Map<AbortController, PdfModelOptionsController>()
-  return async (payload: unknown, signal: AbortSignal): Promise<VisionModelCatalog> => {
-    modelOptionsRequestSchema.parse(payload)
+  return async (payload: unknown, signal: AbortSignal): Promise<ModelOptionsCatalog> => {
+    const { purpose = 'image' } = modelOptionsRequestSchema.parse(payload)
+    const modality = purpose === 'translation' ? 'text' : 'image'
     const active = AbortSignal.any([signal, lifetime])
     active.throwIfAborted()
     const runtime = llm()
     if (!controller.modelCatalog || !runtime) {
-      throw failure('pdf/model-catalog-unavailable', 'This Host cannot list configured visual models.')
+      throw failure('pdf/model-catalog-unavailable', 'This Host cannot list configured models.')
     }
     return engineProbe(tasks, controller, active, {
       cancelled: () => failure('pdf/model-catalog-cancelled', 'Model loading was cancelled.'),
@@ -52,7 +53,7 @@ export function createPdfModelOptions(controller: PdfModelOptionsController,
       probe.throwIfAborted()
       const errors = new Map(catalog.failures.map(item => [item.id, { id: item.id, name: item.name,
         message: 'This model provider is currently unavailable.' }]))
-      const accepted = new Map<string, VisionModelOption[]>()
+      const accepted = new Map<string, ModelOption[]>()
       const entries = catalog.groups.flatMap(group => group.models.map(model => ({ group, model })))
       // Bound metadata fan-out even when a provider advertises a large catalog.
       for (let offset = 0; offset < entries.length; offset += 4) {
@@ -61,7 +62,10 @@ export function createPdfModelOptions(controller: PdfModelOptionsController,
           try {
             const info = modalitiesSchema.parse(await runtime.resolveModelInfo(group.id, model.id, probe))
             probe.throwIfAborted()
-            if (!info.inputModalities.includes('image')) return
+            // Chat models can accept plain text without advertising modalities.
+            // Image input requires an explicit declaration.
+            if (modality === 'image' && !info.inputModalities) throw new Error('Unknown image support')
+            if (info.inputModalities && !info.inputModalities.includes(modality)) return
             const models = accepted.get(group.id) ?? []
             models.push(model)
             accepted.set(group.id, models)
@@ -70,12 +74,12 @@ export function createPdfModelOptions(controller: PdfModelOptionsController,
             // Provider errors can contain connection details. Report a bounded
             // generic failure while keeping independently verified models.
             if (!errors.has(group.id)) errors.set(group.id, { id: group.id, name: group.name,
-              message: 'Some models could not be verified for image input.' })
+              message: `Some models could not be verified for ${modality} input.` })
           }
         }))
       }
       probe.throwIfAborted()
-      return visionModelCatalogSchema.parse({
+      return modelOptionsCatalogSchema.parse({
         groups: catalog.groups.flatMap(group => {
           const models = accepted.get(group.id)
           if (!models?.length) return []

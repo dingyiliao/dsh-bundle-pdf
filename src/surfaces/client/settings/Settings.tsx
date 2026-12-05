@@ -1,11 +1,11 @@
 import React, { useCallback, useId } from 'react'
 import { MAX_EXPLANATION_INSTRUCTION_LENGTH } from '../../../shared/explanation-template.js'
 import type { EngineJson, EngineKind } from '../../../engines/spi/index.js'
-import { DshVisionModelSettings } from './DshVisionModelSettings.js'
+import { DshModelSettings } from './DshModelSettings.js'
 import { EngineConfigurationFields } from './EngineConfigurationFields.js'
 import { settingsLocales, type SettingsLocaleKey } from './locales.js'
 import {
-  fieldHints, fields, promptFields, useSettingsEditor,
+  fieldHints, fields, modelEngines, modelRouteKeys, promptFields, useSettingsEditor,
   type ConfigForm, type ConfigFormSnapshot, type Field, type SettingsProps,
 } from './use-settings-editor.js'
 
@@ -20,16 +20,16 @@ export function Settings({ t, ...props }: SettingsProps) {
   }, [t])
   const {
     snapshot, editor, saving, notice, error, submitted, dirty, disabled,
-    validation, configurations, visionModelError, legacyPromptActive, remoteDraft,
+    validation, configurations, modelErrors, legacyPromptActive, remoteDraft,
     rebuildingIndex, indexNotice, indexError, testingEmbedding, embeddingTest, embeddingTestError,
-    descriptors, edit, requestSave, changeVisionMode, changeVisionConfiguration,
+    descriptors, edit, requestSave, directories, changeModelMode, changeModelConfiguration,
     useSplitPrompts, loadLatest, keepChanges, restoreDefaults, testEmbeddingServer, rebuildIndex,
   } = useSettingsEditor(props, tr)
   const id = useId()
 
   const fieldRow = (field: Field, control: React.ReactNode, status?: React.ReactNode) => <div key={field} className="dsh-pdf-settings-field">
     <div className="dsh-pdf-settings-field-heading">
-      <label htmlFor={`${id}-${field}`} className="dsh-pdf-settings-label">{tr(`settings.${field}`)}</label>
+      <label id={`${id}-${field}-label`} htmlFor={`${id}-${field}`} className="dsh-pdf-settings-label">{tr(`settings.${field}`)}</label>
       {status}
     </div>
     {control}
@@ -47,7 +47,8 @@ export function Settings({ t, ...props }: SettingsProps) {
     const engineId = editor.draft[field]
     const engines = descriptors(kind).filter(engine => kind === 'embedding' || engine.execution !== 'disabled')
     const selected = engines.find(engine => engine.id === engineId)
-    return <div className="dsh-pdf-settings-engine">
+    const modelKind = (kind === 'image' || kind === 'translation') && engineId === modelEngines[kind] ? kind : undefined
+    return <div className="dsh-pdf-settings-engine" role="group" aria-labelledby={`${id}-${field}-label`}>
       {fieldRow(field, <select {...attributes(field)} value={engineId}
         onChange={event => edit(field, event.target.value)}>
         {!selected && <option value={engineId} disabled>{tr('settings.unknownEngine')}: {engineId}</option>}
@@ -57,13 +58,14 @@ export function Settings({ t, ...props }: SettingsProps) {
         ? 'settings.engineLocal' : selected.execution === 'service' ? 'settings.engineService' : 'settings.engineRemote')}</small>)}
       {!selected ? <p className="dsh-pdf-settings-hint" role="status">{tr('settings.engineMissing')}</p>
         : <div className="dsh-pdf-settings-engine-options">
-          {kind === 'image' && selected.id === 'dsh-vision' && <DshVisionModelSettings
-            mode={editor.visionModelMode} config={configurations.image?.['dsh-vision'] ?? {}}
-            options={props.modelOptions} prefix={`${id}-vision`} disabled={disabled} t={tr}
-            error={submitted ? visionModelError : undefined}
-            changeMode={changeVisionMode} changeConfig={changeVisionConfiguration} />}
-          <EngineConfigurationFields descriptor={kind === 'image' && selected.id === 'dsh-vision'
-            ? { ...selected, configurationFields: selected.configurationFields?.filter(field => !['provider', 'model', 'reasoningEffort'].includes(field.key)) }
+          {modelKind && <DshModelSettings kind={modelKind} mode={editor.modes[modelKind]}
+            config={configurations[modelKind]?.[selected.id] ?? {}} directory={directories[modelKind]}
+            options={modelKind === 'image' ? props.modelOptions : props.translationModelOptions}
+            prefix={`${id}-${modelKind === 'image' ? 'vision' : 'translation'}`} disabled={disabled} t={tr}
+            error={submitted ? modelErrors[modelKind] : undefined}
+            changeMode={mode => changeModelMode(modelKind, mode)} changeConfig={config => changeModelConfiguration(modelKind, config)} />}
+          <EngineConfigurationFields descriptor={modelKind
+            ? { ...selected, configurationFields: selected.configurationFields?.filter(field => !modelRouteKeys.includes(field.key)) }
             : selected} config={configurations[kind]?.[selected.id] ?? {}}
             prefix={`${id}-${kind}`} disabled={disabled} referenceHint={tr('settings.engineReference')}
             change={(key: string, value: EngineJson | undefined) => {
@@ -126,7 +128,7 @@ export function Settings({ t, ...props }: SettingsProps) {
           {indexNotice && <p role="status" className="dsh-pdf-settings-status">{indexNotice}</p>}
           {indexError && <p role="alert" className="dsh-pdf-settings-error">{indexError}</p>}
         </div>}
-        {submitted && validation.engineConfigurations && !visionModelError && <p role="alert" className="dsh-pdf-settings-error">{validation.engineConfigurations}</p>}
+        {submitted && validation.engineConfigurations && <p role="alert" className="dsh-pdf-settings-error">{validation.engineConfigurations}</p>}
         {fieldRow('translationTimeoutMs', <input {...attributes('translationTimeoutMs')} type="number" min={1000} max={600000} step={1} value={editor.draft.translationTimeoutMs} onChange={event => edit('translationTimeoutMs', event.target.value)} />)}
       </div>
       <section className="dsh-pdf-settings-group" aria-labelledby={`${id}-navigation-title`}>

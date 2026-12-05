@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  consumeDshTextStream, resolveSessionModel, SessionModelRouteError, sessionModelCacheIdentity, waitForAbort,
+  configuredModelRoute, consumeDshTextStream, modelRouteConfigurationFields, resolveSessionModel, SessionModelRouteError,
+  sessionModelCacheIdentity, waitForAbort,
   type DshImageAttachmentStore, type DshVisionStreamLlm, type SessionModelInfo,
   type SessionModelRoute, type SessionModelRouteContext,
 } from '../../spi/routing/index.js'
@@ -37,14 +38,8 @@ export function createDshVisionBackend(dependencies: DshVisionDependencies): Ima
   }
 
   const resolveModel = async (sessionId: string, signal: AbortSignal, config?: EngineConfiguration) => {
-    const explicitProvider = typeof config?.provider === 'string' ? config.provider.trim() : ''
-    const explicitModel = typeof config?.model === 'string' ? config.model.trim() : ''
-    const explicitEffort = typeof config?.reasoningEffort === 'string' ? config.reasoningEffort.trim() : ''
-    const selectedRoute = explicitProvider || explicitModel ? {
-      provider: explicitProvider,
-      model: explicitModel,
-      ...(explicitEffort ? { reasoningEffort: explicitEffort } : {}),
-    } : await waitForAbort(Promise.resolve(dependencies.selectedModel(sessionId, signal)), signal)
+    const selectedRoute = configuredModelRoute(config)
+      ?? await waitForAbort(Promise.resolve(dependencies.selectedModel(sessionId, signal)), signal)
     const route = selectedRoute ? { ...selectedRoute } : undefined
     if (!route?.provider?.trim() || !route.model?.trim()) {
       throw fail('pdf/image-unconfigured', 'Configure both Provider and Model, or leave both blank to use the current session model.')
@@ -79,11 +74,7 @@ export function createDshVisionBackend(dependencies: DshVisionDependencies): Ima
 
   return {
     descriptor: { id: 'dsh-vision', name: 'DSH visual model', version: '2', execution: 'remote',
-      configurationFields: [
-        { key: 'provider', label: 'Provider', type: 'string' },
-        { key: 'model', label: 'Model', type: 'string' },
-        { key: 'reasoningEffort', label: 'Reasoning effort', type: 'string' },
-      ] },
+      configurationFields: modelRouteConfigurationFields() },
     async cacheIdentity(sessionId, signal, config) {
       const { route, info } = await resolveModel(sessionId, signal, config)
       return sessionModelCacheIdentity(route, info, { system: SYSTEM, maxOutputTokens })

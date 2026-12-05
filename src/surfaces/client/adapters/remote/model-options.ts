@@ -1,11 +1,12 @@
 import { z } from 'zod'
-import { PDF_MODEL_OPTIONS_METHOD, visionModelCatalogSchema, type VisionModelCatalog } from '../../../../contracts/model-options.js'
+import { PDF_MODEL_OPTIONS_METHOD, modelOptionsCatalogSchema, type ModelOptionsCatalog,
+  type ModelOptionsPurpose } from '../../../../contracts/model-options.js'
 import { rpcResponseSchema } from '../../../../contracts/rpc/index.js'
 import type { PdfConnection } from './pdf-api.js'
 
 export interface ModelOptionsSnapshot {
   status: 'idle' | 'loading' | 'ready' | 'error'
-  catalog?: VisionModelCatalog
+  catalog?: ModelOptionsCatalog
   error?: string
 }
 export interface ModelOptionsStore {
@@ -16,10 +17,11 @@ export interface ModelOptionsStore {
 }
 // This legacy DSH catalog route still returns a message-only error envelope.
 // Keep that wire contract explicit while sharing the common response factory.
-const reply = rpcResponseSchema(visionModelCatalogSchema, z.object({ message: z.string() }))
+const reply = rpcResponseSchema(modelOptionsCatalogSchema, z.object({ message: z.string() }))
 
 /** Read-only DSH catalog mirror. It never submits a conversation model selection. */
-export function createModelOptionsStore(connection: PdfConnection, lifetime: AbortSignal): ModelOptionsStore & { dispose(): void } {
+export function createModelOptionsStore(connection: PdfConnection, lifetime: AbortSignal,
+  purpose: ModelOptionsPurpose = 'image'): ModelOptionsStore & { dispose(): void } {
   let snapshot: ModelOptionsSnapshot = { status: 'idle' }
   const listeners = new Set<() => void>()
   let request: { controller: AbortController; promise: Promise<void> } | undefined
@@ -56,7 +58,7 @@ export function createModelOptionsStore(connection: PdfConnection, lifetime: Abo
           if (signal.aborted) aborted()
         })
         const response = reply.parse(await Promise.race([
-          connection.rpc.call('/api', PDF_MODEL_OPTIONS_METHOD, {}, signal), cancelled,
+          connection.rpc.call('/api', PDF_MODEL_OPTIONS_METHOD, purpose === 'image' ? {} : { purpose }, signal), cancelled,
         ]))
         signal.throwIfAborted()
         if (disposed || request !== active) return

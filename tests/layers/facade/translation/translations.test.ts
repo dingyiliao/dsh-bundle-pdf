@@ -4,6 +4,8 @@ import { createHostTranslations, type TranslationHostContext } from '../../../..
 import { defaultSettings } from '../../../../src/shared/contracts.ts'
 import { translationContextLimit, TranslationError } from '../../../../src/engines/translation/sdk/types.ts'
 import { createHostTranslationEngine } from '../../../../src/surfaces/client/adapters/remote/translation-api.ts'
+import type { EngineConfiguration } from '../../../../src/engines/spi/types.ts'
+import type { DshTranslationGenerateOptions } from '../../../../src/engines/translation/backends/session-model.ts'
 
 const input = { sessionId: 'session', engineId: 'dsh-model', text: 'A complete sentence.',
   sourceLanguage: 'auto', targetLanguage: 'zh', timeoutMs: 30_000 }
@@ -72,12 +74,13 @@ test('Host translation reports invalid context fields safely and retains the sha
 
 test('Host translation does not return output after its active model settings change', async () => {
   let settings = { ...defaultSettings }
+  let updated = settings
   const context = {
     get(key: string) {
       if (key !== 'llm') return undefined
       return { async *stream() {
         yield { type: 'text-delta', index: 0, text: '{"kind":"sentence","translation":"译文。"}' }
-        settings = { ...settings, translationTimeoutMs: 31_000 }
+        settings = updated
         yield { type: 'finish', reason: { kind: 'stop' } }
       } }
     },
@@ -87,7 +90,11 @@ test('Host translation does not return output after its active model settings ch
   } as unknown as TranslationHostContext
   const translations = createHostTranslations(context, 'test', () => settings)
   try {
-    await assert.rejects(translations.dispatch('session', input, agent, signal()), hasCode('stale-result'))
+    for (updated of [{ ...defaultSettings, translationTimeoutMs: 31_000 },
+      { ...defaultSettings, engineConfigurations: { translation: { 'dsh-model': { provider: 'another', model: 'model' } } } }]) {
+      settings = defaultSettings
+      await assert.rejects(translations.dispatch('session', input, agent, signal()), hasCode('stale-result'))
+    }
   } finally { translations.registry.dispose() }
 })
 
@@ -169,6 +176,59 @@ test('translation consumes the shared pending model route and preserves explicit
   } as unknown as TranslationHostContext, 'test', () => defaultSettings)
   try { assert.equal((await host.dispatch('session', input, agent, signal()) as { text: string }).text, '译文。') }
   finally { host.registry.dispose() }
+})
+
+test('Host translation authenticates explicit routes and never substitutes the session model or its effort', async () => {
+  let configuration: EngineConfiguration = { provider: ' pinned ', model: ' text ', reasoningEffort: ' low ' }
+  let sessionOpen = true, sessionReads = 0, selections = 0
+  const calls: unknown[] = []
+  const host = createHostTranslations({
+    get(key: string) {
+      if (key === 'sessionProjections') {
+        selections++
+        return { stateOf: () => ({ pending: { provider: 'conversation', model: 'chat', reasoningEffort: 'high' } }) }
+      }
+      if (key === 'llm') return { async *stream({ provider, model, reasoningEffort }: DshTranslationGenerateOptions) {
+        calls.push([provider, model, reasoningEffort])
+        if (model === 'removed') {
+          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'UNKNOWN_MODEL' } } }
+          return
+        }
+        yield { type: 'text-delta', index: 0, text: '{"kind":"sentence","translation":"ok"}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } }
+      return undefined
+    },
+    sessionController: { async resolveAgent(id: string) {
+      assert.equal(id, 'session')
+      sessionReads++
+      return sessionOpen ? { agent } : { error: new Error('session closed') }
+    } },
+  } as unknown as TranslationHostContext, 'fixture', () => ({ ...defaultSettings,
+    engineConfigurations: { translation: { 'dsh-model': configuration } } }))
+  // Client fields cannot replace an engine instance's Host-owned configuration.
+  const translate = () => host.dispatch('session', { ...input, provider: 'client', model: 'client' }, agent, signal())
+  try {
+    await translate()
+    configuration = { provider: 'pinned', model: 'text' }
+    await translate()
+    configuration = { provider: 'pinned', model: 'removed' }
+    await assert.rejects(translate(), hasCode('engine-unavailable'))
+    sessionOpen = false
+    await assert.rejects(translate(), hasCode('not-configured'))
+    assert.equal(sessionReads, 4)
+    assert.equal(selections, 0)
+    assert.deepEqual(calls, [['pinned', 'text', 'low'], ['pinned', 'text', undefined], ['pinned', 'removed', undefined]])
+    sessionOpen = true
+    for (configuration of [{ provider: 'pinned' }, { model: 'text' }]) {
+      await assert.rejects(translate(), hasCode('not-configured'))
+    }
+    assert.equal(calls.length, 3)
+    configuration = { provider: ' ', model: '', reasoningEffort: 'low' }
+    await translate()
+    assert.equal(selections, 1)
+    assert.deepEqual(calls.at(-1), ['conversation', 'chat', 'high'])
+  } finally { host.registry.dispose() }
 })
 
 test('model repair metadata crosses the authenticated Host, registry and Client boundary without replacing the selected text', async () => {

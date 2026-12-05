@@ -5,10 +5,10 @@ import { defaultSettings, effectiveTranslationEngine, type PdfSettings } from '.
 import { migrateEngineConfigurations, migrateImageEngine } from '../../../shared/engine-configuration-migration.js'
 import { defaultExplanationPromptTemplate, explanationTemplateIssue,
   MAX_EXPLANATION_INSTRUCTION_LENGTH } from '../../../shared/explanation-template.js'
-import { engineBinding, validateEngineConfiguration, type EngineCatalogSnapshot, type EngineConfiguration,
-  type EngineConfigurations, type EngineDescriptor, type EngineKind } from '../../../engines/spi/index.js'
+import { configuredModelRoute, engineBinding, modelRouteConfigurationFields, validateEngineConfiguration,
+  type EngineCatalogSnapshot, type EngineConfiguration, type EngineConfigurations, type EngineDescriptor,
+  type EngineKind } from '../../../engines/spi/index.js'
 import type { ModelOptionsStore } from '../adapters/remote/model-options.js'
-import type { VisionModelMode } from './DshVisionModelSettings.js'
 import type { SettingsLocaleKey } from './locales.js'
 import { waitForSettingsAcknowledgement } from './settings-ack.js'
 import { mergeSettingsValue } from './settings-draft-merge.js'
@@ -27,6 +27,7 @@ export interface SettingsProps {
   translationEngines: readonly { id: string; label: string }[]
   engineCatalog?: EngineCatalogSnapshot
   modelOptions?: ModelOptionsStore
+  translationModelOptions?: ModelOptionsStore
   rebuildRetrievalIndex?: (signal: AbortSignal) => Promise<void>
   testEmbedding?: (signal: AbortSignal) => Promise<{ status: 'available' | 'disabled' | 'not-configured' | 'unavailable' }>
 }
@@ -44,16 +45,31 @@ export const fieldHints: Partial<Record<Field, SettingsLocaleKey>> = {
 type Draft = Record<Field, string>
 interface Editor {
   source: Draft; draft: Draft; revision: number | undefined; conflict: boolean; unsets: Field[]
-  sourceVisionModelMode: VisionModelMode
-  visionModelMode: VisionModelMode
+  sourceModes: Record<ModelKind, ModelMode>
+  modes: Record<ModelKind, ModelMode>
 }
 
-function visionModelMode(draft: Draft): VisionModelMode {
-  const config: EngineConfigurations = JSON.parse(draft.engineConfigurations)
-  const image = config.image?.['dsh-vision']
-  return [image?.provider, image?.model].some(value => typeof value === 'string' && value.trim()) ? 'specified' : 'follow'
+export const modelEngines = { image: 'dsh-vision', translation: 'dsh-model' } as const
+export type ModelKind = keyof typeof modelEngines
+export type ModelMode = 'follow' | 'specified'
+
+export const modelRouteKeys = modelRouteConfigurationFields().map(field => field.key)
+const modelKinds = Object.keys(modelEngines) as ModelKind[]
+function modelModes(draft: Draft): Editor['modes'] {
+  const configs: EngineConfigurations = JSON.parse(draft.engineConfigurations)
+  const mode = (kind: ModelKind): ModelMode => {
+    const binding = configs[kind]?.[modelEngines[kind]]
+    return configuredModelRoute(binding) ? 'specified' : 'follow'
+  }
+  return { image: mode('image'), translation: mode('translation') }
 }
-const unavailableModelOptions: ReturnType<ModelOptionsStore['getSnapshot']> = { status: 'idle' }
+const unavailableModelOptions: ReturnType<ModelOptionsStore['getSnapshot']> = { status: 'error' }
+
+function useModelDirectory(options?: ModelOptionsStore) {
+  const subscribe = useCallback((listener: () => void) => options?.subscribe(listener) ?? (() => {}), [options])
+  const getSnapshot = useCallback(() => options?.getSnapshot() ?? unavailableModelOptions, [options])
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
 
 function toDraft(settings: PdfSettings): Draft {
   const complete = { ...defaultSettings, ...settings }
@@ -64,13 +80,13 @@ function toDraft(settings: PdfSettings): Draft {
 }
 function isDirty(editor: Editor | null): boolean {
   return editor !== null && (editor.unsets.length > 0 || fields.some(field => editor.source[field] !== editor.draft[field])
-    || editor.draft.imageEngine === 'dsh-vision' && editor.visionModelMode !== editor.sourceVisionModelMode)
+    || modelKinds.some(kind => editor.draft[engineFieldsByKind[kind]] === modelEngines[kind] && editor.modes[kind] !== editor.sourceModes[kind]))
 }
 function acceptedEditor(snapshot: ConfigFormSnapshot): Editor | null {
   if (snapshot.value === undefined) return null
   const draft = toDraft(snapshot.value)
-  return { source: draft, draft: { ...draft }, revision: snapshot.revision, conflict: false, unsets: [],
-    sourceVisionModelMode: visionModelMode(draft), visionModelMode: visionModelMode(draft) }
+  const modes = modelModes(draft)
+  return { source: draft, draft: { ...draft }, revision: snapshot.revision, conflict: false, unsets: [], sourceModes: modes, modes }
 }
 
 const engineFieldsByKind = { ocr: 'ocrEngine', image: 'imageEngine', translation: 'translationEngine', embedding: 'embeddingEngine' } as const
@@ -101,13 +117,15 @@ function rebaseEditor(editor: Editor, snapshot: ConfigFormSnapshot, submission?:
       conflict ||= merged.conflict
     }
   }
-  const modeAccepted = submission && (submission.fields.includes('imageEngine') || submission.kinds.includes('image'))
-    && editor.visionModelMode === submission.editor.visionModelMode
-  return { ...accepted, draft, conflict,
+  const modes = { ...accepted.modes }
+  for (const kind of modelKinds) {
+    const modeSubmitted = submission && (submission.fields.includes(engineFieldsByKind[kind]) || submission.kinds.includes(kind))
+    const baseline = modeSubmitted ? submission.editor.modes[kind] : editor.sourceModes[kind]
+    if (editor.modes[kind] !== baseline) modes[kind] = editor.modes[kind]
+  }
+  return { ...accepted, draft, conflict, modes,
     unsets: editor.unsets.filter(field => !submission?.fields.includes(field) || !submission.editor.unsets.includes(field)
-      || editor.draft[field] !== submission.editor.draft[field]),
-    visionModelMode: modeAccepted || editor.visionModelMode === editor.sourceVisionModelMode
-      ? accepted.visionModelMode : editor.visionModelMode }
+      || editor.draft[field] !== submission.editor.draft[field]) }
 }
 
 interface EditorOwner {
@@ -130,7 +148,7 @@ function editorFor(form: ConfigForm, snapshot: ConfigFormSnapshot): EditorOwner 
 }
 
 export function useSettingsEditor(
-  { form, translationEngines, engineCatalog, modelOptions, rebuildRetrievalIndex, testEmbedding }: Omit<SettingsProps, 't'>,
+  { form, translationEngines, engineCatalog, modelOptions, translationModelOptions, rebuildRetrievalIndex, testEmbedding }: Omit<SettingsProps, 't'>,
   tr: (key: SettingsLocaleKey) => string,
 ) {
   const snapshot = useSyncExternalStore(
@@ -155,13 +173,16 @@ export function useSettingsEditor(
   const setNotice = (notice: string) => updateOwner({ notice })
   const setError = (error: string) => updateOwner({ error })
   const setSubmitted = (submitted: boolean) => updateOwner({ submitted })
-  const activeModelOptions = editor?.draft.imageEngine === 'dsh-vision' && editor.visionModelMode === 'specified'
-    ? modelOptions : undefined
-  const modelDirectory = useSyncExternalStore(
-    useCallback(listener => activeModelOptions?.subscribe(listener) ?? (() => {}), [activeModelOptions]),
-    useCallback(() => activeModelOptions?.getSnapshot() ?? unavailableModelOptions, [activeModelOptions]),
-    useCallback(() => activeModelOptions?.getSnapshot() ?? unavailableModelOptions, [activeModelOptions]),
-  )
+  const descriptors = (kind: EngineKind): readonly EngineDescriptor[] => engineCatalog?.engines[kind]
+    ?? (kind === 'translation' ? translationEngines.filter(engine => engine.id !== 'none').map(engine => ({
+      id: engine.id, name: engine.label, version: '1', execution: 'remote' as const,
+      ...(engine.id === modelEngines.translation && { configurationFields: modelRouteConfigurationFields() }),
+    })) : [])
+  const specifying = (kind: ModelKind) => editor?.draft[engineFieldsByKind[kind]] === modelEngines[kind] && editor.modes[kind] === 'specified'
+    && descriptors(kind).some(engine => engine.id === modelEngines[kind])
+  const imageDirectory = useModelDirectory(specifying('image') ? modelOptions : undefined)
+  const translationDirectory = useModelDirectory(specifying('translation') ? translationModelOptions : undefined)
+  const directories = { image: imageDirectory, translation: translationDirectory }
   const [saveRequest, setSaveRequest] = useState(0)
   const immediateSave = useRef(false)
   const [rebuildingIndex, setRebuildingIndex] = useState(false)
@@ -212,15 +233,11 @@ export function useSettingsEditor(
   }, [dirty])
 
   const disabled = rebuildingIndex || snapshot.status !== 'ready' || !snapshot.writable || snapshot.revision === undefined
-  const descriptors = (kind: EngineKind): readonly EngineDescriptor[] => engineCatalog?.engines[kind]
-    ?? (kind === 'translation' ? translationEngines.filter(engine => engine.id !== 'none').map(engine => ({
-      id: engine.id, name: engine.label, version: '1', execution: 'remote' as const,
-    })) : [])
   function validateEditor(editor: Editor | null) {
     const validation: Partial<Record<Field, string>> = {}
     const invalidKinds = new Set<EngineKind>()
     const configurations: EngineConfigurations = editor ? JSON.parse(editor.draft.engineConfigurations) : {}
-    let visionModelError: string | undefined
+    const modelErrors: Partial<Record<ModelKind, string>> = {}
     if (editor) {
       const sourceConfigurations: EngineConfigurations = JSON.parse(editor.source.engineConfigurations)
       for (const field of ['translationTimeoutMs', 'historyCapacity'] as const) {
@@ -241,20 +258,22 @@ export function useSettingsEditor(
           catch { validation.engineConfigurations = tr('settings.engineConfigInvalid'); invalidKinds.add(kind) }
         }
       }
-      if (editor.draft.imageEngine === 'dsh-vision' && editor.visionModelMode === 'specified') {
-        const config = configurations.image?.['dsh-vision'] ?? {}
-        const source = sourceConfigurations.image?.['dsh-vision'] ?? {}
-        const touched = editor.visionModelMode !== editor.sourceVisionModelMode
-          || editor.draft.imageEngine !== editor.source.imageEngine
-          || ['provider', 'model', 'reasoningEffort'].some(key => config[key] !== source[key])
-        if (touched) {
-          const model = modelDirectory.catalog?.groups.find(group => group.id === config.provider)?.models.find(item => item.id === config.model)
-          if (!model || modelDirectory.status !== 'ready') visionModelError = tr('settings.visionSelectionRequired')
-          else if (config.reasoningEffort && !model.reasoning?.efforts.some(effort => effort.id === config.reasoningEffort)) {
-            visionModelError = tr('settings.visionEffortInvalid')
-          }
-          if (visionModelError) { validation.engineConfigurations = visionModelError; invalidKinds.add('image') }
+      for (const kind of modelKinds) {
+        const id = modelEngines[kind], field = engineFieldsByKind[kind]
+        if (editor.draft[field] !== id || editor.modes[kind] !== 'specified') continue
+        const config = configurations[kind]?.[id] ?? {}, source = sourceConfigurations[kind]?.[id] ?? {}
+        const touched = editor.modes[kind] !== editor.sourceModes[kind] || editor.draft[field] !== editor.source[field]
+          || modelRouteKeys.some(key => config[key] !== source[key])
+        if (!touched) continue
+        const directory = directories[kind]
+        const route = configuredModelRoute(config)
+        const model = directory.catalog?.groups.find(group => group.id === route?.provider)?.models.find(item => item.id === route?.model)
+        if (!model || directory.status !== 'ready') {
+          modelErrors[kind] = tr(kind === 'image' ? 'settings.visionSelectionRequired' : 'settings.translationSelectionRequired')
+        } else if (route?.reasoningEffort && !model.reasoning?.efforts.some(effort => effort.id === route.reasoningEffort)) {
+          modelErrors[kind] = tr('settings.modelEffortInvalid')
         }
+        if (modelErrors[kind]) invalidKinds.add(kind)
       }
       for (const field of promptFields) {
         if (editor.draft[field].length > MAX_EXPLANATION_INSTRUCTION_LENGTH) {
@@ -265,9 +284,9 @@ export function useSettingsEditor(
         validation.explanationPromptTemplate = tr('settings.invalidTemplate')
       }
     }
-    return { validation, invalidKinds, configurations, visionModelError }
+    return { validation, invalidKinds, configurations, modelErrors }
   }
-  const { validation, configurations, visionModelError } = validateEditor(editor)
+  const { validation, configurations, modelErrors } = validateEditor(editor)
 
   const legacyPromptActive = !!editor && editor.draft.explanationPromptTemplate !== defaultExplanationPromptTemplate
     && promptFields.every(field => !editor.draft[field].trim())
@@ -327,27 +346,30 @@ export function useSettingsEditor(
     owner.failed = false
     setSaveRequest(value => value + 1)
   }
-  function changeVisionMode(mode: VisionModelMode) {
+  function changeModelMode(kind: ModelKind, mode: ModelMode) {
     setEditor(current => {
       if (!current) return current
       const next: EngineConfigurations = JSON.parse(current.draft.engineConfigurations)
-      const saved = next.image?.['dsh-vision']
-      if (mode === 'follow' && saved && ['provider', 'model', 'reasoningEffort'].some(key => Object.hasOwn(saved, key))) {
-        const config = { ...saved }, image = { ...next.image }
-        delete config.provider; delete config.model; delete config.reasoningEffort
-        if (Object.keys(config).length) image['dsh-vision'] = config
-        else delete image['dsh-vision']
-        if (Object.keys(image).length) next.image = image
-        else delete next.image
+      const id = modelEngines[kind], saved = next[kind]?.[id]
+      if (mode === 'follow' && saved && modelRouteKeys.some(key => Object.hasOwn(saved, key))) {
+        const config = { ...saved }, bindings = { ...next[kind] }
+        for (const key of modelRouteKeys) delete config[key]
+        if (Object.keys(config).length) bindings[id] = config
+        else delete bindings[id]
+        if (Object.keys(bindings).length) next[kind] = bindings
+        else delete next[kind]
       }
-      return { ...current, visionModelMode: mode,
+      return { ...current, modes: { ...current.modes, [kind]: mode },
         draft: { ...current.draft, engineConfigurations: JSON.stringify(next) },
         unsets: current.unsets.filter(field => field !== 'engineConfigurations') }
     })
     setNotice(''); setError('')
   }
-  function changeVisionConfiguration(config: EngineConfiguration) {
-    const next = { ...configurations, image: { ...configurations.image, 'dsh-vision': config } }
+  function changeModelConfiguration(kind: ModelKind, config: EngineConfiguration) {
+    const current = owner.editor
+    if (!current) return
+    const next: EngineConfigurations = JSON.parse(current.draft.engineConfigurations)
+    next[kind] = { ...next[kind], [modelEngines[kind]]: config }
     edit('engineConfigurations', JSON.stringify(next))
   }
   function useSplitPrompts() {
@@ -376,9 +398,11 @@ export function useSettingsEditor(
         : field === 'engineConfigurations' ? JSON.stringify(mergeSettingsValue(
           JSON.parse(current.source[field]), JSON.parse(current.draft[field]), JSON.parse(source[field])).value)
         : current.draft[field] !== current.source[field] ? current.draft[field] : source[field]])) as Draft
-      return { source, revision: latest.revision, conflict: false, unsets: current.unsets, draft,
-        sourceVisionModelMode: visionModelMode(source),
-        visionModelMode: current.visionModelMode !== current.sourceVisionModelMode ? current.visionModelMode : visionModelMode(draft) }
+      const modes = modelModes(draft)
+      for (const kind of modelKinds) {
+        if (current.modes[kind] !== current.sourceModes[kind]) modes[kind] = current.modes[kind]
+      }
+      return { source, revision: latest.revision, conflict: false, unsets: current.unsets, draft, sourceModes: modelModes(source), modes }
     })
     setError(''); setNotice(tr('settings.keepHint'))
     requestSave()
@@ -386,7 +410,7 @@ export function useSettingsEditor(
   function restoreDefaults() {
     const base = snapshot.base && typeof snapshot.base === 'object' ? snapshot.base as Partial<PdfSettings> : {}
     const defaults = toDraft({ ...defaultSettings, ...base })
-    setEditor(current => current && ({ ...current, draft: defaults, unsets: [...fields], visionModelMode: visionModelMode(defaults) }))
+    setEditor(current => current && ({ ...current, draft: defaults, unsets: [...fields], modes: modelModes(defaults) }))
     setError(''); setNotice(tr('settings.resetHint')); setSubmitted(false)
     requestSave()
   }
@@ -488,13 +512,13 @@ export function useSettingsEditor(
     if (immediateSave.current) { void owner.flush(); return }
     const timer = setTimeout(() => { void owner.flush() }, 400)
     return () => clearTimeout(timer)
-  }, [saveRequest, owner, snapshot.status, snapshot.writable, engineCatalog, modelDirectory])
+  }, [saveRequest, owner, snapshot.status, snapshot.writable, engineCatalog, imageDirectory, translationDirectory])
 
   return {
     snapshot, editor, saving, notice, error, submitted, dirty, disabled,
-    validation, configurations, visionModelError, legacyPromptActive, remoteDraft,
+    validation, configurations, modelErrors, legacyPromptActive, remoteDraft,
     rebuildingIndex, indexNotice, indexError, testingEmbedding, embeddingTest, embeddingTestError,
-    descriptors, edit, requestSave, changeVisionMode, changeVisionConfiguration,
+    descriptors, edit, requestSave, directories, changeModelMode, changeModelConfiguration,
     useSplitPrompts, loadLatest, keepChanges, restoreDefaults, testEmbeddingServer, rebuildIndex,
   }
 }

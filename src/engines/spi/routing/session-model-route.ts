@@ -1,8 +1,4 @@
-export interface SessionModelRoute {
-  provider: string
-  model: string
-  reasoningEffort?: string
-}
+import type { SessionModelRoute } from '../index.js'
 
 interface ModelSession {
   id?: string
@@ -29,11 +25,12 @@ export class SessionModelRouteError extends Error {
 }
 
 export async function resolveSessionModel(ctx: SessionModelRouteContext, sessionId: string,
-  signal?: AbortSignal): Promise<SessionModelRoute> {
+  signal?: AbortSignal, configured?: SessionModelRoute): Promise<SessionModelRoute> {
   signal?.throwIfAborted()
   const resolved = await ctx.sessionController.resolveAgent(sessionId)
   signal?.throwIfAborted()
   if ('error' in resolved) throw new SessionModelRouteError('session-unavailable')
+  if (configured) return { ...configured }
   const session = resolved.agent.session
   const pending = ctx.get('sessionProjections')?.stateOf(session, 'modelSelection')?.pending
   if (pending) return { ...pending }

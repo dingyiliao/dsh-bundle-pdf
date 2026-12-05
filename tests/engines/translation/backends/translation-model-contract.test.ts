@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { LlmAdapter, LlmRuntime, LlmError, type GenerateOptions, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, LlmRuntime, LlmError, ReasoningEffortId, type GenerateOptions, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import {
   createDshModelTranslationEngine, type DshTranslationChunk, type DshTranslationGenerateOptions,
 } from '../../../../src/engines/translation/backends/session-model.ts'
 import { TranslationError, type TranslationEngineRequest } from '../../../../src/engines/translation/sdk/types.ts'
+import { resolveSessionModel } from '../../../../src/engines/spi/routing/session-model-route.ts'
 
 const hasCode = (code: string) => (error: unknown) => error instanceof TranslationError && error.code === code
 const request = (signal = new AbortController().signal): TranslationEngineRequest => ({
@@ -122,6 +123,8 @@ test('provider failures map credential, provider, quota, and generic errors into
     ['MISSING_CREDENTIAL', 'authentication-failed'],
     ['INVALID_CREDENTIAL', 'authentication-failed'],
     ['NO_ADAPTER', 'engine-unavailable'],
+    ['UNKNOWN_MODEL', 'engine-unavailable'],
+    ['UNSUPPORTED_REASONING_EFFORT', 'not-configured'],
     ['RATE_LIMIT', 'limit-exceeded'],
     ['QUOTA', 'limit-exceeded'],
     ['ACCOUNT_QUOTA', 'limit-exceeded'],
@@ -161,7 +164,9 @@ test('the actual DSH runtime routes one-shot translation requests through a cont
   const modelText = 'Controlled adapter result; this does not evaluate online translation quality.'
   class ControlledAdapter extends LlmAdapter {
     override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-      return { provider, id: model, name: 'Controlled translation model', inputModalities: ['text'] }
+      return { provider, id: model, name: 'Controlled translation model', inputModalities: ['text'],
+        reasoning: { efforts: [{ id: ReasoningEffortId('low'), name: 'Low' }, { id: ReasoningEffortId('high'), name: 'High' }],
+          defaultEffort: ReasoningEffortId('low') } }
     }
     async * stream(options: GenerateOptions) {
       calls.push(options)
@@ -172,8 +177,10 @@ test('the actual DSH runtime routes one-shot translation requests through a cont
   }
   const unregister = runtime.registerAdapter(['controlled-provider'], new ControlledAdapter())
   try {
+    const session = { requestHeader: () => ({ config: { provider: 'controlled-provider', model: 'controlled-model' } }) }
+    const routing = { sessionController: { async resolveAgent() { return { agent: { session } } } }, get: () => undefined }
     const engine = createDshModelTranslationEngine({ llm: runtime,
-      resolveContext: () => ({ provider: 'controlled-provider', model: 'controlled-model' }), maxOutputTokens: 4096 })
+      resolveContext: (id, signal, configured) => resolveSessionModel(routing, id, signal, configured), maxOutputTokens: 4096 })
     for (const text of ['reduces a tensor', 'a', '...?!', 'btracti']) {
       const result = await engine.translate({ ...request(), text }, {})
       assert.equal(result.text, modelText)
@@ -187,7 +194,12 @@ test('the actual DSH runtime routes one-shot translation requests through a cont
       }) }] }])
       assert.equal(dispatched.signal?.aborted, true, 'the adapter request is closed after successful consumption')
     }
-    assert.equal(calls.length, 4)
+    const pinned = { provider: 'controlled-provider', model: 'separate-model', reasoningEffort: 'high' }
+    await engine.translate(request(), pinned)
+    assert.equal(calls.at(-1)?.model, 'separate-model')
+    assert.equal(calls.at(-1)?.reasoningEffort, 'high')
+    await assert.rejects(engine.translate(request(), { ...pinned, reasoningEffort: 'retired' }), hasCode('not-configured'))
+    assert.equal(calls.length, 5, 'an unsupported selection never reaches an adapter stream')
   } finally { unregister(); await fiber.dispose() }
 })
 

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { canonicalEngineJson } from '../index.js'
-import type { EngineJson } from '../index.js'
-import type { SessionModelRoute } from './session-model-route.js'
+import type { EngineJson, SessionModelRoute } from '../index.js'
 
 /** Public model metadata only. Provider connection settings and credentials never enter the cache key. */
 export interface SessionModelInfo {

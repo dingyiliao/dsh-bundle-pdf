@@ -69,3 +69,26 @@ export const engineConfigurationsSchema = z.object({ ocr: configurationsByEngine
 export function engineBinding(kind: EngineKind, engineId: string, configurations?: EngineConfigurations): EngineBinding {
   return { engineId, config: configurations?.[kind]?.[engineId] ?? {} }
 }
+
+export interface SessionModelRoute {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+export function modelRouteConfigurationFields(): EngineConfigurationField[] {
+  return [
+    { key: 'provider', label: 'Provider', type: 'string' },
+    { key: 'model', label: 'Model', type: 'string' },
+    { key: 'reasoningEffort', label: 'Reasoning effort', type: 'string' },
+  ]
+}
+
+/** An incomplete explicit choice must stay explicit so it cannot fall back to a different model. */
+export function configuredModelRoute(config?: EngineConfiguration): SessionModelRoute | undefined {
+  const provider = typeof config?.provider === 'string' ? config.provider.trim() : ''
+  const model = typeof config?.model === 'string' ? config.model.trim() : ''
+  if (!provider && !model) return undefined
+  const effort = typeof config?.reasoningEffort === 'string' ? config.reasoningEffort.trim() : ''
+  return { provider, model, ...(effort ? { reasoningEffort: effort } : {}) }
+}

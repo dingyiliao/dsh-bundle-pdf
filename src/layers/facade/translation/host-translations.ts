@@ -34,8 +34,8 @@ export function createHostTranslations(ctx: TranslationHostContext, namespace: s
       if (!llm) throw new TranslationError('engine-unavailable', 'The DSH model service is unavailable.')
       return llm.stream(options)
     } }, maxOutputTokens: 4096,
-    async resolveContext(sessionId, signal) {
-      try { return await resolveSessionModel(ctx, sessionId, signal) }
+    async resolveContext(sessionId, signal, configured) {
+      try { return await resolveSessionModel(ctx, sessionId, signal, configured) }
       catch (error) {
         if (!(error instanceof SessionModelRouteError)) throw error
         throw new TranslationError('not-configured', error.code === 'session-unavailable'

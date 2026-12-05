@@ -4,6 +4,10 @@ All notable user-visible changes to this project are documented here. Versions f
 
 ## [Unreleased]
 
+### Added
+
+- PDF settings now let you choose a dedicated DSH model for text translation. Translation follows the current conversation model by default.
+
 ### Fixed
 
 - Starting or reapplying the PDF plugin leaves saved draft baselines on disk. When a PDF opens, the default JSON backend and file-backed SQLite read its draft and associated baseline by key.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPdfModelOptions } from '../../../../src/surfaces/host/routes/model-options.ts'
-import { modelOptionsRequestSchema, visionModelCatalogSchema } from '../../../../src/contracts/model-options.ts'
+import { modelOptionsRequestSchema, modelOptionsCatalogSchema } from '../../../../src/contracts/model-options.ts'
 
 const signal = new AbortController().signal
 const model = (id: string) => ({ id, name: `Model ${id}` })
@@ -38,7 +38,7 @@ test('model options reuse the official catalog, retain provider order and only e
     reasoning: { defaultEffort: 'medium', efforts: [{ id: 'medium', name: 'Medium' }] } }] },
   group('b', ['other-vision'])], failures: [] })
   assert.doesNotMatch(JSON.stringify(result), /not returned|apiKey|credentials|endpoint|description/)
-  assert.deepEqual(visionModelCatalogSchema.parse(result), result)
+  assert.deepEqual(modelOptionsCatalogSchema.parse(result), result)
 })
 
 test('independently verified models survive partial failures and unknown capability never becomes visual support', async () => {
@@ -54,6 +54,23 @@ test('independently verified models survive partial failures and unknown capabil
   assert.deepEqual(result.groups, [group('a', ['vision'])])
   assert.deepEqual(result.failures.map(item => item.id), ['offline', 'a'])
   assert.doesNotMatch(JSON.stringify(result), /Private URL|token/)
+})
+
+test('translation lists chat models with text or unspecified modalities and preserves reasoning choices', async () => {
+  const reasoning = { efforts: [{ id: 'low', name: 'Low' }] }
+  const text = { ...model('text'), reasoning }
+  const read = createPdfModelOptions({ async modelCatalog() { return {
+    groups: [{ ...group('a', []), models: [model('image'), text, model('mixed'), model('unspecified'), model('offline')] }],
+    failures: [],
+  } } }, () => ({ async resolveModelInfo(_provider, id) {
+    if (id === 'offline') throw new Error('Private endpoint')
+    if (id === 'unspecified') return {}
+    return { inputModalities: id === 'mixed' ? ['text', 'image'] : [id] }
+  } }), signal)
+  const result = await read({ purpose: 'translation' }, signal)
+  assert.deepEqual(result.groups, [{ id: 'a', name: 'Provider a', models: [text, model('mixed'), model('unspecified')] }])
+  assert.deepEqual(result.failures, [{ id: 'a', name: 'Provider a', message: 'Some models could not be verified for text input.' }])
+  assert.deepEqual((await read({}, signal)).groups, [group('a', ['image', 'mixed'])])
 })
 
 test('metadata fan-out is bounded and completion order cannot reorder the displayed model catalog', async () => {
@@ -83,6 +100,7 @@ test('invalid requests, absent public APIs and invalid catalogs fail explicitly 
   const llm = () => ({ async resolveModelInfo() { probes++; return { inputModalities: ['image'] } } })
   const read = createPdfModelOptions(controller, llm, signal)
   await assert.rejects(read({ provider: 'forged' }, signal))
+  await assert.rejects(read({ purpose: 'anything' }, signal))
   assert.equal(reads, 0)
   assert.deepEqual(modelOptionsRequestSchema.parse(undefined), {})
   await assert.rejects(createPdfModelOptions({}, llm, signal)({}, signal), { code: 'pdf/model-catalog-unavailable' })

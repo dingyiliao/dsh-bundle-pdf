@@ -41,7 +41,7 @@
   [![扫描版教材及侧栏中自动生成的章节书签](docs/screenshots/scanned-pdf-bookmarks.png)](docs/screenshots/scanned-pdf-bookmarks.png)
 
 - **翻译扫描页文字**\
-  扫描页的文字选不中？框住要翻译的段落，插件会先识别文字，再在侧栏显示译文。也可以直接在会话里要求模型进行翻译，模型会调用相应的工具进行处理。
+  扫描页的文字选不中？框住要翻译的段落，插件会先识别文字，再在侧栏显示译文。内置翻译引擎默认跟随当前会话模型。要为翻译指定模型，请在 PDF 设置的「翻译模型来源」中选择「指定模型」。也可以直接在会话里要求模型进行翻译，模型会调用相应的工具进行处理。
 
   [![扫描版教材及翻译侧栏中的中文原文和英文译文](docs/screenshots/scanned-pdf-translation.png)](docs/screenshots/scanned-pdf-translation.png)
 

@@ -96,7 +96,8 @@ export async function apply(ctx: ClientContext): Promise<void> {
   const translation = createTranslationRegistry({ timeoutMs: 600000, maxInputCharacters: 8192, maxOutputCharacters: 32768 })
   const catalog = createEngineCatalogStore(ctx.connection, lifetime.signal, info.engineCatalog)
   const modelOptions = createModelOptionsStore(ctx.connection, lifetime.signal)
-  ctx.effect(() => () => modelOptions.dispose(), 'pdf: read-only model choices')
+  const translationModelOptions = createModelOptionsStore(ctx.connection, lifetime.signal, 'translation')
+  ctx.effect(() => () => { modelOptions.dispose(); translationModelOptions.dispose() }, 'pdf: read-only model choices')
   const translationMirror = createTranslationDirectoryMirror(translation, ctx.connection, lifetime.signal)
   const synchronizeDirectory = () => translationMirror.update(catalog.getSnapshot().engines.translation)
   synchronizeDirectory()
@@ -201,7 +202,7 @@ export async function apply(ctx: ClientContext): Promise<void> {
     const engines = useSyncExternalStore(catalog.subscribe, catalog.getSnapshot, catalog.getSnapshot)
     return <Settings t={props.t} form={form}
       engineCatalog={engines}
-      modelOptions={modelOptions}
+      modelOptions={modelOptions} translationModelOptions={translationModelOptions}
       rebuildRetrievalIndex={retrievalIndex.rebuild}
       testEmbedding={embeddingTest.test}
       translationEngines={translation.list().map(engine => ({ id: engine.id, label: engine.name }))} />
