@@ -84,18 +84,14 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
     return value
   }
 
-  async function restoreMissingBaseline(saved: DraftRecord, source: WorkingCopyFileRead | undefined): Promise<RenderedPdf | undefined> {
-    if (saved.original || !saved.baseKey || drafts.get(saved.baseKey)) return undefined
+  async function restoreMissingBaseline(saved: DraftRecord, source: WorkingCopyFileRead | undefined, signal: AbortSignal): Promise<RenderedPdf> {
     // Draft operations refer to the original bytes. A changed or missing file
     // cannot replace that baseline without silently applying edits to another PDF.
     if (!source || source.version !== saved.sourceHash) {
       fail('pdf/draft-damaged', 'Saved draft baseline is missing and the original PDF is unavailable or has changed')
     }
-    const baseline = await sourcePdf(source)
-    await drafts.put(saved.baseKey, {
-      ...saved, original: encodePdfBaseline(baseline.bytes), baseKey: undefined,
-      groups: [], groupDates: [], cursor: 0, renderedHash: undefined,
-    })
+    const baseline = await sourcePdf(source, signal)
+    if (baseline.document.encrypted) fail('pdf/draft-damaged', 'A protected PDF cannot restore a persisted draft baseline')
     return baseline
   }
 
@@ -104,8 +100,8 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
 
   const baselinePdf = (record: WorkspaceRecord): Promise<RenderedPdf> => baselineProvider.fromStored(record)
 
-  async function sourcePdf(source: WorkingCopyFileRead): Promise<RenderedPdf> {
-    const acquired = await baselineProvider.acquire(baselineSource(source), { owner: 'ui' })
+  async function sourcePdf(source: WorkingCopyFileRead, signal?: AbortSignal): Promise<RenderedPdf> {
+    const acquired = await baselineProvider.acquire(baselineSource(source), { owner: 'ui' }, signal)
     if (acquired.kind === 'acquired') return acquired.baseline
     if (acquired.error.cause) throw acquired.error.cause
     throw Object.assign(new Error(acquired.error.message), acquired.error.code ? { code: acquired.error.code } : {})
@@ -138,7 +134,7 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
     const entry = suspended.get(id)!
     // Rebuild from the durable baseline, not from a possibly replaced source.
     // The source is checked afterwards using the same conflict rules as open.
-    const hydrated = drafts.hydrate(entry.record)
+    const hydrated = await drafts.hydrate(entry.record, signal)
     const baseline = await baselinePdf(hydrated)
     const record = { ...hydrated, original: undefined }
     const snapshot = workspaceSnapshot(id, record, baseline,
@@ -224,7 +220,7 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
       return snapshot
       } finally { releaseOperation() }
     }
-    const saved = drafts.get(key)
+    const saved = await drafts.get(key, signal)
     if (!source && !saved) fail('PDF_NOT_FOUND', 'PDF file does not exist and no saved draft is available')
     const stored = saved ? draftSchema.parse(saved) : undefined
     if (stored && (stored.sessionId !== sessionId || !drafts.samePath(stored.path, path))) {
@@ -257,8 +253,11 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
         snapshot = { ...snapshot, warning: `${adoptStored ? 'Current baseline adopted' : 'The PDF is saved'}, but stale draft cleanup failed: ${errorText(error)}` }
       }
     } else {
-      const restoredBaseline = stored ? await restoreMissingBaseline(stored, source) : undefined
-      record = stored ? drafts.hydrate(stored) : freshRecord(sessionId, source!)
+      let restoredBaseline: RenderedPdf | undefined
+      record = stored ? await drafts.hydrate(stored, signal, async () => {
+        restoredBaseline = await restoreMissingBaseline(stored, source, signal)
+        return restoredBaseline.bytes
+      }) : freshRecord(sessionId, source!)
       if (source && record.sourceHash === source.version && record.sourceVersion !== source.fsVersion) {
         record = { ...record, sourceVersion: source.fsVersion }
       }
@@ -308,7 +307,7 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
   }
 
   async function discardCopies(input: { action: 'discardMany'; sessionId: string; ids: string[] }
-    | { action: 'discardAddresses'; sessionId: string; addresses: string[] }, agent: WorkingCopyAgent) {
+    | { action: 'discardAddresses'; sessionId: string; addresses: string[] }, agent: WorkingCopyAgent, signal: AbortSignal) {
     const ids = new Set(input.action === 'discardMany' ? input.ids : [])
     const recordOf = (id: string) => copies.get(id)?.record ?? suspended.get(id)?.record
     // A path key may outlive its identity; never let it resurrect a retired copy.
@@ -356,7 +355,7 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
           idle(input.sessionId, currentId)
           continue
         }
-        const stored = drafts.get(key) ?? (currentId ? recordOf(currentId) : undefined)
+        const stored = await drafts.get(key, signal) ?? (currentId ? recordOf(currentId) : undefined)
         await drafts.delete(key)
         if (currentId) {
           passwords.delete(currentId)
@@ -388,7 +387,7 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
       return 'released'
     }
     let next = copy.record
-    if (!next.baseKey || !drafts.get(next.baseKey)) {
+    if (!next.baseKey || !await drafts.has(next.baseKey)) {
       if (next.groups.length) next = await drafts.persist(next, drafts.key(sessionId, next.path), copy.baseline.bytes)
       else {
         // A clean copy also needs its original bytes if the disk file disappears
@@ -458,7 +457,7 @@ export function createWorkingCopyService(files: WorkingCopyFilePort, drafts: Wor
         throw error
       }
     }
-    if (input.action === 'discardMany' || input.action === 'discardAddresses') return discardCopies(input, agent)
+    if (input.action === 'discardMany' || input.action === 'discardAddresses') return discardCopies(input, agent, signal)
     const copy = await resident(input.sessionId, input.id, agent, signal)
     const refs = references.get(copy.id)
     if (copy.snapshot.document.encrypted && !refs?.ui.size && refs?.modelReferenceId === undefined) {

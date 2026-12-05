@@ -17,7 +17,7 @@ function table() {
   const values = new Map<string, DraftRecord>()
   const writes: string[] = []
   const adapter: V1DraftPort = {
-    get: key => values.get(key),
+    async get(key) { return values.get(key) },
     async put(key, value) { writes.push(key); values.set(key, structuredClone(value)) },
     async delete(key) { values.delete(key) },
   }
@@ -35,7 +35,7 @@ test('V1 repository keeps the published key, baseline-first write order and redo
   assert.equal(state.values.get(baseKey)?.original, encodePdfBaseline(bytes))
   assert.equal(active.baseKey, baseKey)
   assert.equal(state.values.get(sourceKey)?.original, undefined)
-  assert.deepEqual(repository.hydrate(active).groupDates, draft.groupDates)
+  assert.deepEqual((await repository.hydrate(active)).groupDates, draft.groupDates)
   await repository.persist(active, sourceKey, bytes, sourceHash)
   assert.deepEqual(state.writes, [baseKey, sourceKey, sourceKey], 'later writes never duplicate the baseline')
   assert.equal(state.values.get(sourceKey)?.renderedHash, sourceHash)
@@ -50,9 +50,30 @@ test('V1 repository rejects a baseline from another source and observes live sto
   const saved = await repository.persist(draft, key, bytes)
   const baseline = state.values.get(saved.baseKey!)!
   state.values.set(saved.baseKey!, { ...baseline, path: '/elsewhere/book.pdf' })
-  assert.throws(() => repository.hydrate(saved), { code: 'pdf/draft-damaged' })
+  await assert.rejects(repository.hydrate(saved), { code: 'pdf/draft-damaged' })
   let called = false
   state.adapter.delete = async () => { called = true }
   await repository.delete(key)
   assert.equal(called, true)
+})
+
+test('a presence check skips the payload and hydration reads only the associated baseline', async () => {
+  const state = table(), signal = new AbortController().signal
+  const repository = createV1DraftRepository(state.adapter)
+  const saved = await repository.persist(draft, repository.key(draft.sessionId, draft.path), bytes)
+  const baselineKey = saved.baseKey!
+  const reads: string[] = []
+  state.adapter.has = async (key, received) => {
+    assert.equal(received, signal)
+    return state.values.has(key)
+  }
+  state.adapter.get = async (key, received) => {
+    assert.equal(received, signal)
+    reads.push(key)
+    return state.values.get(key)
+  }
+  assert.equal(await repository.has(baselineKey, signal), true)
+  assert.deepEqual(reads, [])
+  assert.equal((await repository.hydrate(saved, signal)).original, encodePdfBaseline(bytes))
+  assert.deepEqual(reads, [baselineKey])
 })

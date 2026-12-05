@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { after, type TestContext } from 'node:test'
 import { updateVolatile } from '@deepseek-ai/cosmokit'
 import { plainPdf } from '../../fixtures/plain-pdf.ts'
 import { fixtureDocumentExecutable } from '../../fixtures/native-document.ts'
+import { draftJsonHost } from '../../fixtures/draft-table.ts'
 import { apply, inject, name } from '../../../src/plugins/reader/host.ts'
 import { Config, type HostConfig } from '../../../src/plugins/reader/config.ts'
 import { PDF_ENDPOINT, responseSchema, wireSnapshotSchema } from '../../../src/contracts/rpc/index.ts'
 import { defaultSettings } from '../../../src/shared/contracts.ts'
+import { engineCatalogSchema } from '../../../src/engines/spi/index.ts'
 import { evidenceSha256 } from '../../../src/layers/facade/evidence/index.ts'
 import { nativeTestSubprocess } from '../../native-test-subprocess.ts'
 import type { PdfImageEvidenceResolver } from '../../../src/surfaces/host/routes/image-transport.ts'
@@ -49,6 +52,8 @@ function host(options: { namespace?: string; failOpenAt?: number; failRegistrati
   const releases: string[] = []
   const opened: string[] = []
   const closed: string[] = []
+  const draftOpens: string[] = []
+  const draftCloses: string[] = []
   const tools: string[] = []
   const registeredTools = new Map<string, RegisteredTool>()
   const domainValues = new Map<string, Map<string, unknown>>()
@@ -75,9 +80,11 @@ function host(options: { namespace?: string; failOpenAt?: number; failRegistrati
       return () => { if (event === 'loader/volatile-update') configListeners.delete(listener) }
     },
     storageDomain: { async open(definition: { name: string }) {
-      if (opened.length + 1 === options.failOpenAt) throw new Error('Domain open failed')
-      opened.push(definition.name)
-      const values = new Map<string, unknown>()
+      const draft = definition.name.startsWith('pdf_drafts_')
+      if (!draft && opened.length + 1 === options.failOpenAt) throw new Error('Domain open failed')
+      const opens = draft ? draftOpens : opened
+      opens.push(definition.name)
+      const values = domainValues.get(definition.name) ?? new Map<string, unknown>()
       domainValues.set(definition.name, values)
       return {
         table() { return {
@@ -87,8 +94,9 @@ function host(options: { namespace?: string; failOpenAt?: number; failRegistrati
           entries: () => values.entries(),
         } },
         async close() {
-          closed.push(definition.name)
-          if (opened.indexOf(definition.name) + 1 === options.failDomainClose) throw new Error('Domain close failed')
+          if (draft) draftCloses.push(definition.name)
+          else closed.push(definition.name)
+          if (!draft && opened.indexOf(definition.name) + 1 === options.failDomainClose) throw new Error('Domain close failed')
         },
       }
     } },
@@ -120,7 +128,7 @@ function host(options: { namespace?: string; failOpenAt?: number; failRegistrati
   async function disposeEffects() {
     for (const effect of [...effects].reverse()) await effect.dispose?.()
   }
-  return { ctx: ctx as unknown as HostContext, config, routes, registrations, releases, opened, closed,
+  return { ctx: ctx as unknown as HostContext, config, routes, registrations, releases, opened, closed, draftOpens, draftCloses,
     tools, registeredTools, domainValues, provided, services, injections, effects, disposeEffects, configListeners,
     storeDirectory: resolveRetrievalStoreDirectory(services.get('profileContext'),
       createHash('sha256').update(options.namespace ?? 'entry/pdf').digest('hex').slice(0, 16)),
@@ -129,6 +137,7 @@ function host(options: { namespace?: string; failOpenAt?: number; failRegistrati
 
 function assertDomainsClosed(runtime: ReturnType<typeof host>): void {
   assert.deepEqual(runtime.closed, runtime.opened.toReversed())
+  assert.deepEqual(runtime.draftCloses, runtime.draftOpens)
 }
 
 async function mountDocument(runtime: ReturnType<typeof host>, assetRoot: string, bytes: Uint8Array) {
@@ -172,6 +181,72 @@ function infoRequest(payload: unknown, init: RequestInit = {}) {
     body: JSON.stringify(payload), ...init,
   })
 }
+
+test('Host activation leaves JSON drafts unopened and restores only the requested PDF after a restart',
+  { skip: !existsSync(fixtureDocumentExecutable) }, async t => {
+    const assets = await assetFixture(t), root = join(assets, 'storage')
+    const namespace = 'entry/pdf', sessionId = 'saved-draft'
+    const name = 'pdf_drafts_' + createHash('sha256').update(namespace).digest('hex').slice(0, 16)
+    const directory = join(root, name, 'drafts')
+    await mkdir(directory, { recursive: true })
+    // Valid backend envelope, invalid draft. A full Domain.open would reject it.
+    const unrelated = join(directory, 'base_unrelated.json')
+    await writeFile(unrelated, JSON.stringify({ version: 1, record: {} }))
+    const reads = t.mock.method(fs, 'readFile')
+    syncBuiltinESMExports()
+    t.after(() => { reads.mock.restore(); syncBuiltinESMExports() })
+    const draftReads = () => reads.mock.calls.map(call => String(call.arguments[0])).filter(path => dirname(path) === directory)
+    const bytes = plainPdf([{ size: [200, 200] }])
+    async function start() {
+      const storage = await draftJsonHost(root), runtime = host({ agentSessionId: sessionId, namespace })
+      const loader = runtime.ctx.loader
+      runtime.ctx.fiber = storage.ctx.fiber
+      runtime.ctx.storageDomain = storage.ctx.storageDomain
+      runtime.ctx.loader = { locate: fiber => fiber ? storage.ctx.loader.locate(fiber) : namespace,
+        resolve: id => id === namespace ? loader.resolve(id) : storage.ctx.loader.resolve(id) }
+      const provider = storage.ctx.loader.resolve('files').fiber!.ctx.storage.backend.get('json').kv!
+      const openUnit = t.mock.method(provider, 'open')
+      const draftsOpened = () => openUnit.mock.calls.filter(call => call.arguments[0].name === name).length
+      const close = async () => { try { await runtime.disposeEffects() } finally { await storage.close() } }
+      try {
+        const path = await mountDocument(runtime, assets, bytes)
+        const priorReads = draftReads().length
+        await apply(runtime.ctx, runtime.config, assets)
+        assert.equal(draftsOpened(), 0, 'activation must not even open the draft KV unit')
+        assert.equal(draftReads().length, priorReads)
+        const call = async (payload: Record<string, unknown>) => {
+          const response = await runtime.routes.get(`/api/${PDF_ENDPOINT}`)!.fetch(infoRequest({
+            type: 'client-request', method: PDF_ENDPOINT, rpcId: 'draft-test', payload: { ...payload, sessionId },
+          }))
+          const result = responseSchema.parse((await response.json()).result)
+          if (!result.ok) assert.fail(result.error.message)
+          return wireSnapshotSchema.parse(result.value)
+        }
+        return { close, call, draftsOpened, open: () => call({ action: 'open', referenceId: 'tab-a',
+          address: `dsh-resource://file/session/${sessionId}/${encodeURIComponent(path)}` }) }
+      } catch (error) { await close(); throw error }
+    }
+    const first = await start()
+    const edited = await first.open().then(opened => first.call({ action: 'change', id: opened.id, revision: opened.revision,
+      operations: [{ type: 'outline-add', id: 'saved-chapter', title: 'Unpublished chapter', page: 1 }] })).finally(first.close)
+    assert.equal(edited.dirty, true)
+    const second = await start()
+    try {
+      const priorReads = draftReads().length
+      const reopened = await second.open()
+      assert.equal(second.draftsOpened(), 1)
+      assert.ok(draftReads().length > priorReads, 'the saved PDF is restored from its on-disk draft')
+      assert.equal(reopened.sourceVersion, edited.sourceVersion)
+      assert.equal(reopened.contentVersion, edited.contentVersion)
+      assert.equal(reopened.revision, edited.revision)
+      assert.equal(reopened.document?.outline?.[0]?.title, 'Unpublished chapter')
+      assert.equal(reopened.canUndo, true)
+      const undone = await second.call({ action: 'undo', id: reopened.id, revision: reopened.revision })
+      assert.equal(undone.document?.outline?.length, 0)
+      assert.equal(undone.canRedo, true)
+    } finally { await second.close() }
+    assert.ok(!draftReads().includes(unrelated), 'the unrelated baseline must never be read, including during shutdown')
+  })
 
 const indexingWorker = process.env.DSH_PDF_NATIVE_HELPER ?? resolve(`dist/native/dsh-pdf-native${process.platform === 'win32' ? '.exe' : ''}`)
 async function waitForIndexing(condition: () => boolean | Promise<boolean>): Promise<void> {
@@ -418,7 +493,8 @@ test('Host plugin installs its authenticated routes, tools, services and isolate
       '/api/pdf-assets/ocr/bridge.js', '/api/pdf.info', '/api/pdf.engines', '/api/pdf.model-options', '/api/pdf.embedding.test', '/api/pdf.retrieval.rebuild',
     ])
     assert.deepEqual(runtime.opened.map(domain => domain.split('_').slice(0, 2).join('_')),
-      ['pdf_drafts', 'pdf_positions', 'pdf_evidence', 'pdf_index'])
+      ['pdf_positions', 'pdf_evidence', 'pdf_index'])
+    assert.deepEqual(runtime.draftOpens, [])
     assert.deepEqual(runtime.provided, ['pdfTranslation', 'pdfEmbedding', 'pdfAiSettings', 'pdfCapabilities', 'pdf', 'pdfImageEvidence'])
     assert.ok(runtime.tools.includes('pdf_open'))
     assert.ok(runtime.tools.includes('pdf_page_read'))
@@ -434,13 +510,16 @@ test('Host plugin installs its authenticated routes, tools, services and isolate
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('cache-control'), 'private, no-store')
     const body = await response.json() as { rpcId: string; result: { value: {
-      namespace: string; settingsNamespace: string; settings: unknown; translationEngines: unknown[]
+      namespace: string; settingsNamespace: string; settings: unknown; translationEngines: unknown[]; engineCatalog: unknown
     } } }
     assert.equal(body.rpcId, 'test-1')
     assert.equal(body.result.value.namespace, 'entry/pdf')
     assert.equal(body.result.value.settingsNamespace, 'pdf-reader-entry')
     assert.deepEqual(body.result.value.settings, defaultSettings)
-    assert.equal(body.result.value.translationEngines.length, 1)
+    const translators = engineCatalogSchema.parse(body.result.value.engineCatalog).engines.translation
+    assert.deepEqual(body.result.value.translationEngines, translators)
+    assert.deepEqual(translators.map(engine => [engine.id, engine.configurationFields?.map(field => field.key)]),
+      [['dsh-model', ['provider', 'model', 'reasoningEffort']]])
   } finally { await runtime.disposeEffects() }
   assert.equal(runtime.routes.size, 0)
   assert.deepEqual(runtime.releases, [...runtime.registrations].reverse())
@@ -510,7 +589,8 @@ test('authenticated settings rebuild resets only derived retrieval records witho
   await apply(runtime.ctx, runtime.config, assets)
   const cache = createRetrievalStore({ directory: runtime.storeDirectory, maxMemoryBytes: 0 })
   await cache.set('derived-vector', [1, 0])
-  const drafts = [...runtime.domainValues].find(([name]) => name.startsWith('pdf_drafts_'))![1]
+  const drafts = new Map<string, unknown>()
+  runtime.domainValues.set(runtime.opened[0]!.replace('pdf_positions_', 'pdf_drafts_'), drafts)
   drafts.set('unchanged-draft', { revision: 7, dirty: true })
   const call = (payload: unknown) => runtime.routes.get('/api/pdf.retrieval.rebuild')!.fetch(infoRequest({
     type: 'client-request', method: 'pdf.retrieval.rebuild', rpcId: 'rebuild', payload,
@@ -525,6 +605,7 @@ test('authenticated settings rebuild resets only derived retrieval records witho
     assert.deepEqual(body.result, { ok: true, value: { status: 'invalidated' } })
     assert.equal(await cache.get('derived-vector'), undefined)
     assert.deepEqual(drafts.get('unchanged-draft'), { revision: 7, dirty: true })
+    assert.deepEqual(runtime.draftOpens, [])
   } finally { await cache.dispose(); await runtime.disposeEffects() }
 })
 
@@ -985,7 +1066,7 @@ test('Host keeps Reader navigation context explicit while sharing authorized pro
 
 test('Host bootstrap closes earlier domains when navigation, evidence or index preferences fail to open', async (t) => {
   const assets = await assetFixture(t)
-  for (const failOpenAt of [2, 3, 4]) {
+  for (const failOpenAt of [1, 2, 3]) {
     const runtime = host({ failOpenAt })
     await assert.rejects(apply(runtime.ctx, runtime.config, assets), /Domain open failed/)
     assert.equal(runtime.effects.length, 0)

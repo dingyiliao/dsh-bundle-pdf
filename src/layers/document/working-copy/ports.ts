@@ -70,16 +70,19 @@ export interface WorkingCopyFilePort {
 
 /** V1 storage table semantics, independent of the DSH Storage Domain type. */
 export interface V1DraftPort {
-  get(key: string): DraftRecord | undefined
+  get(key: string, signal?: AbortSignal): DraftRecord | undefined | Promise<DraftRecord | undefined>
+  has?(key: string, signal?: AbortSignal): boolean | Promise<boolean>
   put(key: string, value: DraftRecord): Promise<unknown>
   delete(key: string): Promise<unknown>
 }
 
 /** Persistence-specific keying and write order live behind this adapter. */
 export interface WorkingCopyDraftPort extends V1DraftPort {
+  get(key: string, signal?: AbortSignal): Promise<DraftRecord | undefined>
+  has(key: string, signal?: AbortSignal): Promise<boolean>
   key(sessionId: string, path: string): string
   samePath(left: string, right: string): boolean
-  hydrate(saved: DraftRecord): WorkspaceRecord
+  hydrate(saved: DraftRecord, signal?: AbortSignal, recoverMissing?: () => Promise<Uint8Array>): Promise<WorkspaceRecord>
   persist(record: WorkspaceRecord, key: string, baselineBytes: Uint8Array,
     renderedHash?: string): Promise<WorkspaceRecord>
   deleteBaseline(record: DraftRecord): Promise<void>

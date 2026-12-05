@@ -33,6 +33,7 @@ import { retainPdfDocument } from '../../surfaces/host/routes/transport.js'
 import { createLocalFiles } from '../../surfaces/host/io/local-files.js'
 import { createNativeDocumentPort } from '../../capabilities/pdfium/index.js'
 import { createV1DraftRepository } from '../../layers/document/working-copy/storage/v1-drafts.js'
+import { createDraftTable } from '../../surfaces/host/io/draft-table.js'
 import { createV1NavigationStore } from '../../layers/facade/navigation/storage/v1-navigation.js'
 import { createWorkingCopyService, draftSchema } from '../../layers/document/working-copy/index.js'
 import { createAgentNavigation, createReaderContexts, createReadingPositions,
@@ -77,7 +78,8 @@ interface HostContext extends Omit<TransportContext, 'connection'>, LocalContext
       }): () => Promise<void>
     }
   }
-  loader: { locate(): string | undefined; resolve(id: string): { options: { id: string } } }
+  fiber?: Context['fiber']
+  loader: Parameters<typeof createDraftTable>[0]['loader']
   effect: Context['effect']
   /** Loader's volatile-update seam is optional in standalone Host integrations. */
   on?: Context['on'] & ((event: 'loader/volatile-update', listener: (paths: readonly (readonly string[])[]) => void) => () => unknown)
@@ -100,31 +102,32 @@ export async function apply(
   // One adapter owns every session's canonical-path save queue. Its limit is
   // read again at operation boundaries after settings change.
   const files = createLocalFiles(ctx, { getMaxBytes: () => config.maxFileBytes.get() })
-  const domain = await ctx.storageDomain.open(defineDomain({
-    name: `pdf_drafts_${suffix}`, version: 1, layout: 'per-record', tables: { drafts: domainTable(draftSchema) },
+  const drafts = createDraftTable(ctx, defineDomain({
+    name: `pdf_drafts_${suffix}`, version: 1, layout: 'per-record',
+    tables: { drafts: domainTable(draftSchema) },
   }))
   // Reading positions have their own durable domain.
   const positionDomain = await ctx.storageDomain.open(defineDomain({
     name: `pdf_positions_${suffix}`, version: 1, layout: 'per-record',
     tables: { positions: domainTable(readingPositionRecordSchema) },
-  })).catch(async error => { await domain.close(); throw error })
+  }))
   // Derived evidence survives Host restarts without changing V1 drafts or
   // reading positions. Eviction is bounded in the adapter.
   const evidenceDomain = await ctx.storageDomain.open(defineDomain({
     name: `pdf_evidence_${suffix}`, version: 1, layout: 'per-record',
     invalidRecords: 'backup-and-skip', tables: { references: domainTable(savedReferenceSchema) },
-  })).catch(async error => { await positionDomain.close(); await domain.close(); throw error })
+  })).catch(async error => { await positionDomain.close(); throw error })
   const policyDomain = await ctx.storageDomain.open(defineDomain({
     name: `pdf_index_policies_${suffix}`, version: 1, layout: 'per-record', invalidRecords: 'backup-and-skip',
     tables: { policies: domainTable(documentIndexRecordSchema) },
-  })).catch(async error => { await evidenceDomain.close(); await positionDomain.close(); await domain.close(); throw error })
+  })).catch(async error => { await evidenceDomain.close(); await positionDomain.close(); throw error })
   const policyTable = policyDomain.table('policies')
   const indexPolicies = createDocumentIndexPolicies({ get: key => policyTable.get(key), put: (key, value) => policyTable.put(key, value),
     key: path => createHash('sha256').update(process.platform === 'win32' ? path.toLowerCase() : path).digest('hex'),
   }, () => readConfig(config))
   const referenceStore = createEvidenceReferenceStore(evidenceDomain.table('references'))
   const pdfDocument = createNativeDocumentPort(ctx.pdfNative.executable, ctx.subprocess)
-  const workspaces = createWorkingCopyService(files, createV1DraftRepository(domain.table('drafts')), pdfDocument, {
+  const workspaces = createWorkingCopyService(files, createV1DraftRepository(drafts), pdfDocument, {
     inspect: (bytes, password, signal): Promise<PdfDocumentInfo | undefined> => pdfService.inspectEncrypted(bytes, password, signal),
     materializeAnnotations: (snapshot, baseline, password, signal) =>
       pdfService.materializeEncryptedAnnotations(snapshot, baseline, password, signal),
@@ -253,7 +256,7 @@ export async function apply(
       for (const close of [async () => { await Promise.allSettled([...pendingRequests]) }, async () => { await prefetchDrain }, async () => { await retrievalDrain },
         () => positions.dispose(), () => drain, () => pdfService.dispose(), () => retrievalCache.dispose(),
         async () => { indexingDiagnostics.dispose(); await indexingLog.dispose() },
-        () => policyDomain.close(), () => evidenceDomain.close(), () => positionDomain.close(), () => domain.close()]) {
+        () => drafts.close(), () => policyDomain.close(), () => evidenceDomain.close(), () => positionDomain.close()]) {
         try { await close() } catch (error) { failures.push(error) }
       }
       capabilities.dispose()

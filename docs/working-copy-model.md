@@ -48,3 +48,5 @@ A signature is not a write gate. `PdfDocumentInfo.signed` reports confirmed sign
 ## Ownership and persistence
 
 Reader references, model ownership, and internal operation pins are separate. A visible Reader baseline stays resident; inactive ordinary baselines may be released. `pdf_close` releases only the model reference; protected credentials and unpersisted protected operations end with the final owner. Draft persistence may store baseline bytes as an adapter strategy (including the V1 `baseKey` migration), but byte storage is not part of the logical model.
+
+Plugin startup leaves the draft store unopened. When a PDF needs recovery, the default per-record JSON store and file-backed SQLite read the record for its session and path, followed by its referenced baseline. Opening an older single-file JSON store for the first time streams its records into the per-record layout. Other backend implementations use the DSH domain interface, which can require a whole-table read on first access and subsequent operations.

@@ -37,13 +37,13 @@ test('open requests carry an explicit baseline decision without requiring it', (
   assert.equal(parsed.baselineChoice, 'adopt-current')
 })
 
-test('legacy V1 drafts hydrate baselineId from sourceHash', () => {
+test('legacy V1 drafts hydrate baselineId from sourceHash', async () => {
   const saved = { format: 1 as const, sessionId: 's', path: '/tmp/test.pdf', sourceHash: baseline.source.digest,
     sourceVersion: 'fs-7', contentVersion: 'content-1', original: 'encoded-baseline', revision: 0,
     groups: [], groupDates: [], cursor: 0 }
   const table = new Map<string, any>([['draft', saved]])
   const tablePort: V1DraftPort = { get: key => table.get(key), put: async () => {}, delete: async () => {} }
-  const hydrated = createV1DraftRepository(tablePort).hydrate(saved)
+  const hydrated = await createV1DraftRepository(tablePort).hydrate(saved)
   assert.equal(hydrated.baselineId, saved.sourceHash)
 })
 

@@ -33,7 +33,7 @@ export async function saveWorkingCopy(deps: SaveDependencies, copy: WorkingCopyS
   if (encrypted && same) fail('pdf/protected-save-as-required', 'Save the encrypted PDF to another path')
   const targetKey = drafts.key(sessionId, target)
   if (!same && byPath.has(targetKey)) fail('pdf/target-open', 'The destination already has a working copy; choose another path')
-  if (!same && drafts.get(targetKey)?.groups.length) fail('pdf/target-draft', 'The destination has a saved draft; open it first or choose another path')
+  if (!same && (await drafts.get(targetKey, signal))?.groups.length) fail('pdf/target-draft', 'The destination has a saved draft; open it first or choose another path')
   const expected = expectedSaveVersion(record.sourceHash, same, options)
   // Materialize the active operation prefix once, only at the save boundary.
   let committed = { bytes: copy.baseline.bytes, document: copy.baseline.document }

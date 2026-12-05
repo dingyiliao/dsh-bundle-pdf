@@ -184,6 +184,12 @@ test('a missing draft baseline is rebuilt only from the identical source PDF', a
   assert.ok(draftKey && draft?.baseKey)
   state.records.delete(draft.baseKey)
   assert.equal(state.records.size, 1, 'the operation record must survive loss of its baseline')
+  // An unreadable JSON envelope can have a file on disk while get() returns
+  // no V1 record. Only the parsed result determines whether repair is needed.
+  const reads: string[] = []
+  let presenceChecks = 0
+  state.drafts.has = async () => { presenceChecks++; return true }
+  state.drafts.get = async key => { reads.push(key); return state.records.get(key) }
 
   const recoveredWorkspaces = createWorkspaces(state.files, state.drafts)
   try {
@@ -194,7 +200,19 @@ test('a missing draft baseline is rebuilt only from the identical source PDF', a
     assert.deepEqual(recovered.document.annotations.map(item => item.id), ['recovered-note'])
     assert.equal(state.records.get(draftKey)?.baseKey, draft.baseKey)
     assert.equal(state.records.get(draft.baseKey)?.original, Buffer.from(bytes).toString('base64'))
+    assert.deepEqual(reads, [draftKey, draft.baseKey])
   } finally { await recoveredWorkspaces.dispose() }
+
+  reads.length = 0
+  const previousWrites = state.puts.length
+  const reopened = createWorkspaces(state.files, state.drafts)
+  try {
+    const recovered = await snapshot(reopened, { action: 'open', address })
+    assert.deepEqual(recovered.document.annotations.map(item => item.id), ['recovered-note'])
+    assert.deepEqual(reads, [draftKey, draft.baseKey])
+    assert.equal(presenceChecks, 0)
+    assert.equal(state.puts.length, previousWrites)
+  } finally { await reopened.dispose() }
 })
 
 test('a missing baseline is never rebuilt from a modified or deleted source', async () => {

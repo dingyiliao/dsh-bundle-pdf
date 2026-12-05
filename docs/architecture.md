@@ -96,7 +96,7 @@ Host 从连接或工具执行上下文取得可信身份，再按文件资源会
 
 | 持久数据 | 位置与边界 |
 | --- | --- |
-| 草稿 | `pdf_drafts_<namespace suffix>` Storage Domain，`format: 1`；支持内联原始字节及独立 `baseKey` 基线；旧记录读取时以 `sourceHash` 回退 `baselineId`，校验失败按 `pdf/draft-damaged` 处理 |
+| 草稿 | `pdf_drafts_<namespace suffix>`，`format: 1`。启动和重应用时不打开草稿表。官方按记录存储的 JSON 和文件型 SQLite 后端按会话与路径对应的键读取操作记录，再按该记录的 `baseKey` 取回基线。旧草稿可内联原始字节，以 `sourceHash` 回退 `baselineId`，校验失败按 `pdf/draft-damaged` 处理 |
 | 阅读位置 | `pdf_positions_<namespace suffix>`；当前仍绑定源字节摘要 |
 | 证据 | `pdf_evidence_<namespace suffix>`；保存有界文字或受保护附件引用，不复制 PNG |
 | 文档索引偏好 | `pdf_index_policies_<namespace suffix>`；按规范路径保存两个内容开关及冻结的生效计划 |

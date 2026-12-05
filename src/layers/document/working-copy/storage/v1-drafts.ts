@@ -23,12 +23,23 @@ export function createV1DraftRepository(table: V1DraftPort): WorkingCopyDraftPor
   return {
     // Dispatch through the live table: Storage Domain adapters can be replaced
     // during tests or controlled teardown without pinning stale method closures.
-    get: key => table.get(key),
+    async get(key, signal) { return table.get(key, signal) },
+    async has(key, signal) { return table.has ? table.has(key, signal) : (await table.get(key, signal)) !== undefined },
     put: (key, record) => table.put(key, record),
     delete: key => table.delete(key),
     key, samePath, deleteBaseline,
-    hydrate(saved) {
-      const baseline = saved.original ? saved : saved.baseKey ? table.get(saved.baseKey) : undefined
+    async hydrate(saved, signal, recoverMissing) {
+      let baseline = saved.original ? saved : undefined
+      if (!baseline && saved.baseKey) {
+        baseline = await table.get(saved.baseKey, signal)
+        if (baseline === undefined && recoverMissing) {
+          const bytes = await recoverMissing()
+          signal?.throwIfAborted()
+          baseline = { ...saved, original: encodePdfBaseline(bytes), baseKey: undefined,
+            groups: [], groupDates: [], cursor: 0, renderedHash: undefined }
+          await table.put(saved.baseKey, baseline)
+        }
+      }
       if (!baseline?.original || baseline.sourceHash !== saved.sourceHash
         || baseline.sessionId !== saved.sessionId || !samePath(baseline.path, saved.path)) {
         throw Object.assign(new Error('Saved draft baseline is missing or does not belong to this file'),

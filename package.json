@@ -152,6 +152,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-util-workspace-path": "^0.2.2-rc.1",
+    "stream-json": "3.7.0",
     "zod": "4.6.6"
   },
   "devDependencies": {
