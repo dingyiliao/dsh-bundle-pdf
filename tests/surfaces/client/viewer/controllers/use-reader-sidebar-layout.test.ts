@@ -37,7 +37,9 @@ test('each PDF keeps its own sidebar section and expansion across file switches'
   }
   try {
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: firstFile })))
-    assert.equal(state?.expanded, true)
+    assert.equal(state?.section, 'bookmarks')
+    assert.equal(state?.expanded, false)
+    await act(async () => { state?.changeExpanded(true) })
     await act(async () => { width = 0; resize() })
     assert.equal(state?.expanded, true, 'an unmeasurable file tab preserves its layout')
     await act(async () => { width = 759; resize() })
@@ -61,17 +63,17 @@ test('each PDF keeps its own sidebar section and expansion across file switches'
     await act(async () => { width = 800; resize() })
     assert.equal(state?.expanded, false, 'manual close is not undone by a later resize')
 
-    await act(async () => { state?.show('bookmarks') })
+    await act(async () => { state?.show('annotations') })
     await act(async () => { state?.changeExpanded(false) })
     await act(async () => root.render(null))
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: firstFile })))
-    assert.equal(state?.section, 'bookmarks', 'reopening a file keeps its selected sidebar section')
+    assert.equal(state?.section, 'annotations', 'reopening a file keeps its selected sidebar section')
     assert.equal(state?.expanded, false, 'reopening a file keeps its manual collapsed state')
 
     await act(async () => root.render(null))
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: secondFile })))
-    assert.equal(state?.section, 'annotations', 'another PDF in the same session starts with its own sidebar state')
-    assert.equal(state?.expanded, true, 'closing the first PDF sidebar does not close the second')
+    assert.equal(state?.section, 'bookmarks', 'another PDF in the same session starts with its own sidebar state')
+    assert.equal(state?.expanded, false, 'the new PDF starts with its sidebar collapsed')
 
     await act(async () => { state?.show('pages') })
     await act(async () => { width = 700; resize() })
@@ -92,7 +94,7 @@ test('each PDF keeps its own sidebar section and expansion across file switches'
     assert.equal(state?.expanded, false, 'an already-mounted file tab picks up the latest expanded state')
 
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: firstFile })))
-    assert.equal(state?.section, 'bookmarks', 'switching resource in one Reader restores that PDF without overwriting it')
+    assert.equal(state?.section, 'annotations', 'switching resource in one Reader restores that PDF without overwriting it')
     assert.equal(state?.expanded, false)
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: secondFile })))
     assert.equal(state?.section, 'search')
@@ -112,9 +114,10 @@ test('each PDF keeps its own sidebar section and expansion across file switches'
     const malformedFile = 'dsh-resource://file/session/shared-session/malformed.pdf'
     dom.sessionStorage.setItem(`dsh-pdf:sidebar-layout:v2:${malformedFile}`, '{')
     await act(async () => root.render(React.createElement(Harness, { resourceAddress: malformedFile })))
-    assert.equal(state?.section, 'annotations', 'invalid saved layout falls back to the default section')
-    assert.equal(state?.expanded, true)
+    assert.equal(state?.section, 'bookmarks', 'invalid saved layout falls back to the default section')
+    assert.equal(state?.expanded, false)
 
+    await act(async () => { state?.changeExpanded(true) })
     await act(async () => { toolRailWidth = 56; resize() })
     assert.equal(state?.expanded, false, 'the tool rail is deducted before applying the narrow-pane threshold')
     await act(async () => { width = 816; resize() })

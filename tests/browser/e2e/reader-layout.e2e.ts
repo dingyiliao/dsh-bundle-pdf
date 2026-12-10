@@ -593,6 +593,7 @@ it('keeps all PDF sidebar sections aligned and usable at the minimum width', asy
     const reader = page.locator('.dsh-pdf-reader')
     await reader.waitFor({ state: 'visible', timeout: 20_000 })
     const sidebar = reader.locator('.dsh-pdf-sidebar')
+    await openSidebarSection(reader, 'Annotations')
     const sidebarMaterial = await sidebar.evaluate(element => {
       const style = getComputedStyle(element.querySelector('.dsh-pdf-sidebar-shell')!)
       const position = getComputedStyle(element)

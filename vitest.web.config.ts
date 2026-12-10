@@ -17,6 +17,8 @@ export default {
   root: dshRoot,
   test: {
     ...dshConfig.test,
+    // The host's snapshot projects each include their own suites. Run the plugin as one project.
+    projects: undefined,
     include: [
       join(ownerRoot, 'tests', 'browser', 'e2e', '*.e2e.ts').replaceAll('\\', '/'),
     ],

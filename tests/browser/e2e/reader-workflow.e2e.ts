@@ -290,7 +290,7 @@ it('loads the installed PDF plugin and saves a browser-created note into the rea
         range.setEnd(last.node, last.offset)
         window.getSelection()?.removeAllRanges()
         window.getSelection()?.addRange(range)
-        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
       }, [start, end] as [number, number])
       await explanationEditor.waitFor({ state: 'visible' })
     }

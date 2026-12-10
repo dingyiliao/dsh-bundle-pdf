@@ -4,15 +4,34 @@ All notable user-visible changes to this project are documented here. Versions f
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-10
+
 ### Added
 
 - PDF settings now let you choose a dedicated DSH model for text translation. Translation follows the current conversation model by default.
+
+### Changed
+
+- New PDFs open with Bookmarks selected and the reading sidebar collapsed. Switching back to a PDF restores its selected section and whether it was expanded.
 
 ### Fixed
 
 - Sticky notes and annotation comment cards stay at their drop position while the move is saved. Card actions and bookmark controls stay in place during a write.
 - Starting or reapplying the PDF plugin leaves saved draft baselines on disk. When a PDF opens, the default JSON backend and file-backed SQLite read its draft and associated baseline by key.
 - Double-clicking a word stops at the edge of its line or at a visible gap between words, even when the extracted PDF text omits the line break or space.
+- Selected text stays visible while using the selection toolbar to copy, highlight or translate it.
+
+### Breaking
+
+- None.
+
+### Migration
+
+- None.
+
+### Known issues
+
+- PDFs that are both encrypted and signed remain read-only. For scanned text or symbols without a usable Unicode mapping, use an image region or explicit OCR to gather evidence.
 
 ## [0.1.11] - 2026-11-29
 

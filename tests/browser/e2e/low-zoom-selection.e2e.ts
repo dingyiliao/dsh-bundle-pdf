@@ -46,7 +46,7 @@ it('treats zoom below 50% as browse-only and restores text selection at 50%', as
       const selection = window.getSelection()
       selection?.removeAllRanges()
       selection?.addRange(range)
-      element.querySelector<HTMLElement>('.dsh-pdf-scroll')!.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+      element.querySelector<HTMLElement>('.dsh-pdf-scroll')!.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
       return selection?.toString() ?? ''
     })
     expect(await selectFirstWord()).not.toBe('')

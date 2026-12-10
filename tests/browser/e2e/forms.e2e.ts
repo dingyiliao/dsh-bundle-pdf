@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { partialTextMappingFixture } from '../../fixtures/broken-text-mapping.ts'
 import { launchPdfBrowser as launchBrowser } from '../launch.ts'
-import { acroformFixture } from '../../fixtures/acroform.ts'
+import { duplicateFieldNamesFixture } from '../../fixtures/acroform.ts'
 import { inspectFixturePdf } from '../../fixtures/native-document.ts'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { documentAction } from '../support/toolbar.ts'
@@ -64,7 +64,7 @@ it.skipIf(!MODEL_FIXTURE_AVAILABLE)('fills an AcroForm field through the Reader 
     await workspace.attachSession(sessionId)
     await scaffold.ctx.sessionController.rename({ sessionId, title: 'PDF form test' })
     const path = join(scaffold.workspaceCwd, 'reader-form-e2e.pdf')
-    await writeFile(path, await acroformFixture())
+    await writeFile(path, await duplicateFieldNamesFixture())
 
     browser = await launchBrowser()
     const page = await newEnglishPage(browser)
@@ -78,7 +78,7 @@ it.skipIf(!MODEL_FIXTURE_AVAILABLE)('fills an AcroForm field through the Reader 
     await column.locator('[data-files-reload]').click()
     await column.locator('[data-files-entry="file"]').getByRole('button', { name: 'reader-form-e2e.pdf' }).click()
     const reader = page.locator('.dsh-pdf-reader')
-    const field = reader.getByRole('textbox', { name: 'applicant' })
+    const field = reader.getByRole('textbox', { name: 'unique-text', exact: true })
     await field.waitFor({ state: 'visible' })
     const saveAs = await documentAction(reader, 'Save as')
     const enabledOpacity = await saveAs.evaluate(element => getComputedStyle(element).opacity)
@@ -169,10 +169,10 @@ it.skipIf(!MODEL_FIXTURE_AVAILABLE)('fills an AcroForm field through the Reader 
     const verifiedFields = (JSON.parse(verifiedText.slice(verifiedText.indexOf('{'))) as typeof inspection).fields
     expect(verifiedFields.find(field => field.type === 'text')!.value).toBe('模型填写')
     expect(verifiedFields.filter(field => field.type === 'checkbox').map(field => field.value)).toEqual([false, true, false])
-    expect((await inspectFixturePdf(new Uint8Array(await readFile(path)))).formFields?.find(field => field.name === 'Text1')?.value).not.toBe('模型填写')
+    expect((await inspectFixturePdf(new Uint8Array(await readFile(path)))).formFields?.find(field => field.name === 'unique-text')?.value).toBe('')
     await reader.locator('.dsh-pdf-tool-history .dsh-pdf-toolbar-undo').click()
     await expect.poll(() => field.inputValue()).toBe('')
-    const sameNameBoxes = reader.getByRole('checkbox', { name: 'shared-choice', exact: true })
+    const sameNameBoxes = reader.getByRole('checkbox', { name: 'same-name', exact: true })
     expect(await sameNameBoxes.count()).toBe(3)
     expect(await sameNameBoxes.nth(1).isChecked()).toBe(false)
     await sameNameBoxes.nth(1).click()
@@ -186,10 +186,10 @@ it.skipIf(!MODEL_FIXTURE_AVAILABLE)('fills an AcroForm field through the Reader 
     await save.click()
     await expect.poll(async () => {
       const saved = await inspectFixturePdf(new Uint8Array(await readFile(path)))
-      return saved.formFields?.find(field => field.name === 'Text1')?.value
+      return saved.formFields?.find(field => field.name === 'unique-text')?.value
     }).toBe('测试申请人')
     const reopened = await inspectFixturePdf(new Uint8Array(await readFile(path)))
-    expect(reopened.formFields?.find(field => field.name === 'accepted')?.value).toBe(true)
+    expect(reopened.formFields?.filter(field => field.name === 'same-name').map(field => field.value)).toEqual([false, true, false])
     await expect.poll(() => save.isDisabled()).toBe(true)
   } finally { await browser?.close(); await scaffold.close() }
 })

@@ -281,7 +281,7 @@ it('highlights from the split button, then edits and persists five quick colors'
         const selection = window.getSelection()
         selection?.removeAllRanges()
         selection?.addRange(range)
-        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
         return selection?.toString() ?? ''
       })
       expect(selected).toContain('Browser PDF page one')
@@ -291,7 +291,7 @@ it('highlights from the split button, then edits and persists five quick colors'
       await expect.poll(async () => {
         return page.locator('.dsh-pdf-reader').evaluate(reader => {
           const scroll = reader.querySelector<HTMLElement>('.dsh-pdf-scroll')!
-          scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+          scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
           const element = reader.querySelector<HTMLElement>('.dsh-pdf-context-toolbar[aria-label="Selected text actions"]')!
           const bounds = scroll.getBoundingClientRect()
           const range = window.getSelection()?.getRangeAt(0).getBoundingClientRect()
@@ -546,14 +546,14 @@ it('gives underline and strike-out the same color bar as a highlight', async () 
         const selection = window.getSelection()
         selection?.removeAllRanges()
         selection?.addRange(range)
-        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
         return selection?.toString() ?? ''
       })
       expect(selected).toContain('Browser PDF page one')
       const selectionToolbar = reader.getByRole('toolbar', { name: 'Selected text actions' })
       await expect.poll(() => reader.evaluate(element => {
         const scroll = element.querySelector<HTMLElement>('.dsh-pdf-scroll')!
-        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+        scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
         const toolbar = element.querySelector<HTMLElement>('.dsh-pdf-context-toolbar[aria-label="Selected text actions"]')
         return { active: toolbar?.getAttribute('aria-hidden'), visible: toolbar?.dataset.visible }
       }), { timeout: 10_000 }).toMatchObject({ active: 'false', visible: 'true' })

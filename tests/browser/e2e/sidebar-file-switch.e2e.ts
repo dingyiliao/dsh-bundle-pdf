@@ -21,9 +21,12 @@ it.each(['retained', 'remounted'])('restores the reading sidebar across file swi
 
     const reader = page.locator('.dsh-pdf-reader:visible')
     const file = (label: string) => page.getByRole('button', { name: label, exact: true })
+    const bookmarks = reader.getByRole('tab', { name: 'Bookmarks', exact: true })
     const searchTab = reader.getByRole('tab', { name: 'Search', exact: true })
     const query = reader.getByRole('textbox', { name: 'Search', exact: true })
     const hits = reader.locator('.dsh-pdf-search-hit')
+    await expect.poll(() => bookmarks.getAttribute('aria-selected')).toBe('true')
+    expect(await bookmarks.getAttribute('aria-expanded')).toBe('false')
     await searchTab.click()
     await query.fill('alpha')
     await query.press('Enter')
@@ -32,6 +35,8 @@ it.each(['retained', 'remounted'])('restores the reading sidebar across file swi
     await searchTab.click()
 
     await file('beta.pdf').click()
+    await expect.poll(() => bookmarks.getAttribute('aria-selected')).toBe('true')
+    expect(await bookmarks.getAttribute('aria-expanded')).toBe('false')
     await searchTab.click()
     expect(await query.inputValue()).toBe('')
     expect(await hits.count()).toBe(0)
@@ -42,7 +47,6 @@ it.each(['retained', 'remounted'])('restores the reading sidebar across file swi
     await expect.poll(() => query.inputValue()).toBe('alpha')
     expect(await hits.first().textContent()).toBe(result)
 
-    const bookmarks = reader.getByRole('tab', { name: 'Bookmarks', exact: true })
     await bookmarks.click()
     await reader.getByRole('button', { name: 'Add PDF bookmark', exact: true }).click()
     const name = reader.getByRole('textbox', { name: 'Bookmark name', exact: true })

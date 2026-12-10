@@ -56,7 +56,11 @@ export async function duplicateFieldNamesFixture(): Promise<Uint8Array> {
     pdfDict({ Type: '/Font', Subtype: '/Type1', BaseFont: '/Helvetica', Encoding: '/WinAnsiEncoding' }),
     pdfDict({ Producer: pdfString('DSH PDF test fixture') }),
     pdfDict({ Type: '/Page', Parent: ref(2), MediaBox: '[0 0 300 400]', Resources: pdfDict({ Font: pdfDict({ F1: ref(3) }) }), Contents: ref(6), Annots: pdfArray([ref(11), ref(13), ref(15), ref(17), ref(20)]) }),
-    pdfStream('BT /F1 12 Tf 65 276 Td (Independent option 1) Tj 65 216 Td (Independent option 2) Tj 65 156 Td (Independent option 3) Tj ET'),
+    pdfStream([
+      'BT /F1 10 Tf 30 378 Td (If option 2 is checked, provide applicant name) Tj 0 -18 Td (Applicant name) Tj ET',
+      'BT /F1 10 Tf 30 306 Td (Select one option) Tj ET',
+      'BT /F1 12 Tf 65 276 Td (Independent option 1) Tj 0 -60 Td (Independent option 2) Tj 0 -60 Td (Independent option 3) Tj ET',
+    ].join('\n')),
     pdfDict({ Type: '/Page', Parent: ref(2), MediaBox: '[0 0 300 400]', Resources: pdfDict({ Font: pdfDict({ F1: ref(3) }) }), Contents: ref(8), Annots: pdfArray([ref(19)]) }),
     pdfStream(''),
     pdfDict({ Type: '/AcroForm', Fields: pdfArray([ref(10), ref(12), ref(14), ref(16), ref(18)]) }),

@@ -528,7 +528,7 @@ it('keeps active pages bounded while navigating to a distant page through the in
       const selection = window.getSelection()
       selection?.removeAllRanges()
       selection?.addRange(range)
-      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
       return selection?.toString() ?? ''
     })
     expect(selectedText).toContain('Browser PDF page 1')

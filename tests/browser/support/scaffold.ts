@@ -16,14 +16,7 @@ export const SESSION = join(DSH_ROOT, 'snapshots', 'web', 'seeded-history', 'ses
 
 export const EXPECTED = join(ROOT, 'tests', 'expected', 'web-pdf')
 
-type ScaffoldToolRuntime = Pick<Context['tools'], 'execute' | 'setExecutor'> | {
-  setExecutor?: undefined
-  execute(input: ToolExecutionInput): Promise<ToolExecutionResult>
-}
-
-/** The pinned CI host dispatches one call. Newer DSH hosts dispatch batches. */
-export async function executeScaffoldTool(tools: ScaffoldToolRuntime, input: ToolExecutionInput): Promise<ToolExecutionResult> {
-  if (tools.setExecutor === undefined) return tools.execute(input)
+export async function executeScaffoldTool(tools: Pick<Context['tools'], 'execute'>, input: ToolExecutionInput): Promise<ToolExecutionResult> {
   const batch = await tools.execute({ signal: input.signal, agent: input.agent,
     calls: [{ type: 'tool-call', id: input.callId, name: input.name, arguments: JSON.stringify(input.arguments) }] })
   expect(batch.results).toHaveLength(1)
@@ -31,5 +24,5 @@ export async function executeScaffoldTool(tools: ScaffoldToolRuntime, input: Too
   return batch.results[0]!.result
 }
 
-export const MODEL_FIXTURE = join(DSH_ROOT, 'apps/web/tests/fixtures/deepseek-model-label-1017/session.v4.jsonl')
+export const MODEL_FIXTURE = join(DSH_ROOT, 'apps/web/tests/fixtures/model-badge/session.v4.jsonl')
 export const MODEL_FIXTURE_AVAILABLE = existsSync(MODEL_FIXTURE)

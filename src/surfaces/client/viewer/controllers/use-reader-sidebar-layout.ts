@@ -19,7 +19,7 @@ interface SidebarLayout {
 const storageKey = (resourceAddress: string) => `dsh-pdf:sidebar-layout:v2:${resourceAddress}`
 
 function readLayout(resourceAddress: string): SidebarLayout {
-  const fallback: SidebarLayout = { section: 'annotations', expanded: true, narrow: null }
+  const fallback: SidebarLayout = { section: 'bookmarks', expanded: false, narrow: null }
   try {
     const raw = window.sessionStorage.getItem(storageKey(resourceAddress))
     if (!raw) return fallback

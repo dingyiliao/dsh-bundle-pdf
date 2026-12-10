@@ -299,7 +299,7 @@ it('remembers the selected translation language for the next selection and after
       }
       window.getSelection()?.removeAllRanges()
       window.getSelection()?.addRange(range)
-      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
       return word
     }, { start, end })
     const openReader = async () => {

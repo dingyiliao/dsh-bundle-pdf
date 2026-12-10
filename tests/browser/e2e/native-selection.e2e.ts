@@ -228,7 +228,7 @@ it('keeps real rotated text selectable through the browser fallback', async () =
       window.getSelection()!.removeAllRanges()
       window.getSelection()!.addRange(range)
     })
-    await page.keyboard.press('Shift')
+    await scroll.dispatchEvent('keyup', { key: 'ArrowRight', shiftKey: true })
     const actions = reader.getByRole('toolbar', { name: 'Selected text actions' })
     await actions.waitFor({ state: 'visible' })
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(scaffold.authenticatedUrl).origin })

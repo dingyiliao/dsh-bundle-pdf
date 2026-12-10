@@ -294,7 +294,7 @@ it('requires a question before saving an explanation passage, then edits or remo
       range.setEnd(end, offset)
       window.getSelection()?.removeAllRanges()
       window.getSelection()?.addRange(range)
-      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
       })
     }
     await selectFirstWordForExplanation()
@@ -695,7 +695,7 @@ it.skipIf(!MODEL_FIXTURE_AVAILABLE)('stops accepting explanation passages and im
       range.setEnd(last.firstChild, offset)
       window.getSelection()?.removeAllRanges()
       window.getSelection()?.addRange(range)
-      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+      scroll.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
     })
     for (let index = 1; index <= 20; index++) {
       await selectPassage()

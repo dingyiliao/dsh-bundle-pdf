@@ -50,17 +50,23 @@ it.skipIf(!MODEL_FIXTURE_AVAILABLE)('shows a real selected-word translation and 
       .toMatchObject({ ocrEngine: 'session-llm' })
     await page.keyboard.press('Escape')
     await expect.poll(() => reader.locator('[data-pdf-text="active"]').allTextContents()).toContain('Coverage page 1')
-    await reader.evaluate(element => {
-      const glyphs = [...element.querySelectorAll<HTMLElement>('[data-pdf-page="1"] span[data-pdf-run]')]
-      const word = glyphs.slice(0, 8)
-      if (word.map(item => item.textContent).join('') !== 'Coverage') throw new Error('Unexpected PDF text layer')
+    const selectionText = await reader.evaluate(element => {
+      const spans = element.querySelectorAll('[data-pdf-page="1"] [data-pdf-text="active"] span[data-pdf-run]')
       const range = document.createRange()
-      range.setStart(word[0]!.firstChild!, 0)
-      range.setEnd(word.at(-1)!.firstChild!, 1)
+      range.setStart(spans[0]!.firstChild!, 0)
+      let remaining = 'Coverage'.length
+      for (const span of spans) {
+        const node = span.firstChild!
+        const length = node.textContent!.length
+        if (remaining <= length) { range.setEnd(node, remaining); break }
+        remaining -= length
+      }
       window.getSelection()?.removeAllRanges()
       window.getSelection()?.addRange(range)
-      element.querySelector<HTMLElement>('.dsh-pdf-scroll')!.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+      element.querySelector<HTMLElement>('.dsh-pdf-scroll')!.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'ArrowRight', shiftKey: true }))
+      return range.toString()
     })
+    expect(selectionText).toBe('Coverage')
     const selected = reader.getByRole('toolbar', { name: 'Selected text actions' })
     await selected.waitFor({ state: 'visible' })
     await selected.getByRole('button', { name: 'Translate', exact: true }).click()

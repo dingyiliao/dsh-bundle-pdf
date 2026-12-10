@@ -3,8 +3,8 @@ import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import {
   TranslationError, interpretationSchema, type TranslationEngine, type TranslationEngineRequest, type TranslationOutput,
 } from '../sdk/index.js'
-import { configuredModelRoute, consumeDshTextStream, modelRouteConfigurationFields, waitForAbort,
-  type DshStreamChunk, type SessionModelRoute } from '../../spi/routing/index.js'
+import { configuredModelRoute, modelRouteConfigurationFields, type SessionModelRoute } from '../../spi/index.js'
+import { consumeDshTextStream, waitForAbort, type DshStreamChunk } from '../../spi/routing/dsh-stream.js'
 
 /** Structural view of the public DSH LlmRuntime; no runtime adapter dependency. */
 export interface DshTranslationLlm {
