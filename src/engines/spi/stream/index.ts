@@ -1,4 +1,4 @@
-import type { SessionModelInfo } from './model-cache-identity.js'
+import type { SessionModelInfo } from '../routing/index.js'
 
 export interface DshImageReference {
   attachmentId: string
