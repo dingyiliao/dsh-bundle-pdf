@@ -116,6 +116,51 @@ test('reset and clear invalidate queued capture; clear removes only this readerâ
   })
 })
 
+test('double-click selects the hit word in PDF coordinates even when the text layer cannot represent it', async () => {
+  await withSelection(async ({ state, options, render, root, captured }) => {
+    root.tabIndex = 0
+    root.innerHTML = '<div data-pdf-page="1"><div class="dsh-pdf-text-layer" data-pdf-text="active"></div></div>'
+    const surface = root.firstElementChild as HTMLElement
+    const layer = surface.firstElementChild!
+    const text = 'hi hi'
+    for (const character of text) {
+      const glyph = document.createElement('span')
+      glyph.dataset.pdfRun = '0'
+      glyph.textContent = character
+      layer.append(glyph)
+    }
+    surface.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+    const viewport = new NativeViewport({ page: 1, cropBox: [0, 0, 100, 100], rotation: 0, userUnit: 1 }, 1)
+    options.views.current.set(1, { element: surface, viewport, page: {} as PageView['page'] })
+    const page = createSelectionPage(1, Array.from(text, (character, index) => {
+      const x = 10 + index * 5
+      return { index, end: index + 1, text: character, line: 0, quad: [x, 20, x + 5, 20, x, 10, x + 5, 10] }
+    }))
+    await render({ ...options, wordPages: { get: () => page, load: async () => page } })
+
+    const hit = layer.lastElementChild as HTMLElement
+    const expected = { kind: 'text', revision: 4, text: 'hi', selectionBefore: 'hi ', selectionAfter: '',
+      fragments: [{ page: 1, rect: [25, 10, 35, 20], quadPoints: [25, 20, 35, 20, 25, 10, 35, 10] }] }
+    await act(async () => { await state().selectWord(hit, 32, 85) })
+    const selection = window.getSelection()!
+    assert.equal(selection.toString(), 'hi')
+    const range = selection.getRangeAt(0)
+    assert.equal(range.startContainer, hit.previousElementSibling!.firstChild)
+    assert.equal(range.endContainer, hit.firstChild)
+    assert.deepEqual(state().selection, expected)
+
+    hit.textContent = 'x'
+    await act(async () => { await state().selectWord(hit, 32, 85) })
+    assert.equal(selection.toString(), '')
+    assert.equal(document.activeElement, root)
+    assert.deepEqual(captured, [expected, expected])
+
+    await act(async () => { await state().selectWord(layer as HTMLElement, 80, 85) })
+    assert.equal(state().selection, null)
+    assert.equal(captured.at(-1), null)
+  })
+})
+
 for (const outcome of ['hidden', 'new owner', 'geometry unavailable'] as const) {
   test(`browser double-click while waiting for native word geometry: ${outcome}`, async () => {
     await withSelection(async ({ state, options, render, root, captured, frames }) => {

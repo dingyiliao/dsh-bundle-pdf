@@ -1241,6 +1241,26 @@ function nativeReaderTile(request: NativeTileRequest): NativeTile {
   return { bytes: new Uint8Array([137, 80, 78, 71]), width: request.width, height: request.height, mime: 'image/png' }
 }
 
+test('Reader selects text only on a primary double-click in the active text layer', async () => {
+  await withReader(async ({ container, render, props, api, dom }) => {
+    const restore = exposeReaderPageAndCards(dom, api)
+    api.native.text = async () => nativeReaderText('字')
+    try {
+      await render({ ...props, settings: { ...props.settings, nativeSelectionPreview: false } })
+      const selector = '.dsh-pdf-text-layer[data-pdf-text="active"] [data-pdf-run]'
+      await waitForReader(() => !!container.querySelector(selector), 'selectable text did not appear')
+      const run = container.querySelector<HTMLElement>(selector)!
+      const doubleClick = (button: number) => run.dispatchEvent(new dom.MouseEvent('dblclick', {
+        button, bubbles: true, cancelable: true, clientX: 135, clientY: 185,
+      }))
+      assert.equal(doubleClick(2), true)
+      assert.equal(dom.getSelection()?.toString(), '')
+      await act(async () => { assert.equal(doubleClick(0), false) })
+      assert.equal(dom.getSelection()?.toString(), '字')
+    } finally { restore() }
+  })
+})
+
 test('Reader recovers real text and tile reads when Save advances the baseline before its response or watch', async () => {
   await withReader(async ({ container, render, props, api, dom }) => {
     const restore = exposeReaderPageAndCards(dom, api)

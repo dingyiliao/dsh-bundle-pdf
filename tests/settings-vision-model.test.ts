@@ -167,6 +167,27 @@ test('unavailable saved models remain visible and unrelated edits save; a newly 
   }, { ...defaultSettings, engineConfigurations: { image: { 'dsh-vision': { provider: 'removed-provider', model: 'removed-model', reasoningEffort: 'retained' } } } })
 })
 
+test('a model catalog refresh can invalidate a pending reasoning effort before it is saved', async () => {
+  const route = { provider: 'provider/a', model: 'vision/one', reasoningEffort: 'low' }
+  await withSettings(async h => {
+    await h.publishModels({ status: 'loading', catalog })
+    await h.choose('vision-effort', 'high')
+    await h.publishModels({ status: 'ready', catalog: { groups: [
+      { id: 'provider/a', name: 'Provider A', models: [{ id: 'vision/one', name: 'Visual One' }] },
+    ], failures: [] } })
+    assert.equal(h.select('vision-effort').value, 'high')
+    assert.equal(h.select('vision-effort').selectedOptions[0]!.disabled, true)
+    assert.equal(h.container.querySelector('[role="alert"]')?.textContent, settingsLocales.en['settings.modelEffortInvalid'])
+    assert.deepEqual(h.mutations, [])
+    assert.deepEqual(h.state().value!.engineConfigurations?.image?.['dsh-vision'], route)
+
+    await h.choose('vision-effort', '')
+    assert.equal(h.container.querySelector('[role="alert"]'), null)
+    assert.equal(h.mutations.length, 1)
+    assert.deepEqual(h.state().value!.engineConfigurations?.image?.['dsh-vision'], { provider: 'provider/a', model: 'vision/one' })
+  }, { ...defaultSettings, engineConfigurations: { image: { 'dsh-vision': route } } })
+})
+
 test('discard and defaults clear local model-source intent while independent remote edits merge automatically', async () => {
   await withSettings(async h => {
     await h.choose('vision-source', 'specified')

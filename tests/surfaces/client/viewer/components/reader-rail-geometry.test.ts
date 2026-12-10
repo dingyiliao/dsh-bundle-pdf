@@ -504,7 +504,8 @@ test('expanded reading-sidebar limits deduct the measured tool rail and retain 1
 test('a note previews its new side before release and follows its page while the move is being saved', async () => {
   await withReader(async ({ reader, viewport, dom, render, flushFrames }) => {
     viewport.getBoundingClientRect = reader.getBoundingClientRect
-    let placement = [500, 150], scroll = 0, writes = 0
+    let placement = [500, 150], scroll = 0
+    const writes: number[][] = []
     let acknowledge!: (position: number[]) => void
     const reply = new Promise<number[]>(resolve => { acknowledge = resolve })
     const anchor = ([x, y]: number[]) => rect(x, y - scroll, 20, 20)
@@ -513,7 +514,7 @@ test('a note previews its new side before release and follows its page while the
       children: React.createElement('button', { 'data-comment-card-drag-handle': '' }),
       prepareMove(delta) {
         const target = [placement[0] + delta.x, placement[1] + delta.y]
-        return { target, getAnchor: () => anchor(target), save: () => { writes++; return reply } }
+        return { target, getAnchor: () => anchor(target), save: () => { writes.push(target); return reply } }
       },
     }))
     await paint()
@@ -528,9 +529,16 @@ test('a note previews its new side before release and follows its page while the
     await act(async () => { pointer('pointerdown', 550, 180); pointer('pointermove', 630, 200) })
     await flushFrames()
     assert.deepEqual(place(), [238, 126], 'the target anchor already places the note to its left')
-    assert.equal(writes, 0)
+    await act(async () => pointer('pointerup', 550, 180))
+    assert.deepEqual(place(), [468, 106], 'releasing at the origin discards the displaced preview')
+    assert.deepEqual(writes, [], 'returning to the origin sends no change')
+
+    await act(async () => { pointer('pointerdown', 550, 180); pointer('pointermove', 620, 190) })
+    await flushFrames()
+    assert.deepEqual(place(), [228, 116])
     await act(async () => pointer('pointerup', 630, 200))
-    assert.equal(writes, 1)
+    assert.deepEqual(writes, [[580, 170]], 'the saved PDF anchor uses the release coordinates')
+    assert.deepEqual(place(), [238, 126], 'the card holds the final drop position while saving')
     scroll = 16
     await act(async () => { viewport.dispatchEvent(new dom.Event('scroll')) })
     await flushFrames()
